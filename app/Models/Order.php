@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Order extends Model
 {
     protected $fillable = [
-        'order_code', 'customer_id', 'merchant_id', 'total_amount',
+        'order_code', 'customer_id', 'store_id', 'total_amount',
         'payment_status', 'fulfillment_status', 'qr_code_path',
     ];
 
@@ -23,9 +23,9 @@ class Order extends Model
         return $this->belongsTo(User::class, 'customer_id');
     }
 
-    public function merchant(): BelongsTo
+    public function store(): BelongsTo
     {
-        return $this->belongsTo(Merchant::class);
+        return $this->belongsTo(Store::class);
     }
 
     public function items(): HasMany

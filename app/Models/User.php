@@ -19,24 +19,21 @@ class User extends Authenticatable
     {
         return [
             'email_verified_at' => 'datetime',
-            // Cast 'hashed' (Laravel 10+/11): password otomatis di-hash saat di-set
-            'password' => 'hashed',
+            'password'          => 'hashed',
         ];
     }
 
-    // Satu user dengan role merchant memiliki satu profil toko
-    public function merchant(): HasOne
+    // Satu user ber-role merchant memiliki satu toko
+    public function store(): HasOne
     {
-        return $this->hasOne(Merchant::class);
+        return $this->hasOne(Store::class);
     }
 
-    // Satu user (customer) bisa punya banyak pesanan -> FK: orders.customer_id
     public function orders(): HasMany
     {
         return $this->hasMany(Order::class, 'customer_id');
     }
 
-    // Helper praktis untuk pengecekan role
     public function hasRole(string ...$roles): bool
     {
         return in_array($this->role, $roles, true);

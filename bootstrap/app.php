@@ -4,8 +4,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 
-// File ini menggantikan bootstrap/app.php bawaan Laravel 11.
-// Jika file Anda sudah berbeda, cukup salin isi blok ->withMiddleware() saja.
+// Laravel 11/12. Jika file Anda sudah berisi alias lain (mis. 'role'), cukup TAMBAHKAN baris 'admin'.
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',
@@ -13,13 +12,13 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
-        // Daftarkan alias middleware 'role' -> dipakai sebagai role:admin, role:merchant, dst.
         $middleware->alias([
-            'role' => \App\Http\Middleware\CheckRole::class,
+            'role'  => \App\Http\Middleware\CheckRole::class,           // dari Minggu 6 (hapus jika belum ada)
+            'admin' => \App\Http\Middleware\EnsureUserIsAdmin::class,   // <- BARU
+            'mitra' => \App\Http\Middleware\EnsureUserIsMitra::class,
         ]);
 
-        // User yang SUDAH login lalu membuka /login atau /register (middleware 'guest')
-        // diarahkan ke dashboard sesuai role-nya.
+        // User yang sudah login & membuka /login atau /register diarahkan sesuai role
         $middleware->redirectUsersTo(function () {
             return match (auth()->user()?->role) {
                 'admin'    => '/admin/dashboard',

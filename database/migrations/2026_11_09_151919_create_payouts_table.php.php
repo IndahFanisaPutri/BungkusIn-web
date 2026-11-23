@@ -10,7 +10,7 @@ return new class extends Migration
     {
         Schema::create('payouts', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('merchant_id')->constrained()->cascadeOnDelete();
+            $table->foreignId('store_id')->constrained()->cascadeOnDelete();
             $table->decimal('amount', 12, 2);
             $table->decimal('commission_deducted', 12, 2)->default(0);
             $table->enum('status', ['pending', 'processed', 'rejected'])->default('pending');

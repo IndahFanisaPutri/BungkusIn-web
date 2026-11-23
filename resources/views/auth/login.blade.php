@@ -1,4 +1,3 @@
-@extends('layouts.app')
 
 <!DOCTYPE html>
 <html lang="id">
@@ -115,7 +114,7 @@
 
             {{-- Pesan Dampak Lingkungan --}}
             <div class="mt-5 flex items-start gap-2.5 rounded-xl border border-emerald-400/60 bg-emerald-100/70 px-3.5 py-3 text-[13px] leading-snug text-stone-800">
-                <span aria-hidden="true" class="text-base leading-none">🌱</span>
+                <span aria-hidden="true" class="text-base leading-none"></span>
                 <p>Setiap kali kamu login &amp; transaksi, kamu membantu mengurangi sampah makanan harian!</p>
             </div>
         </div>

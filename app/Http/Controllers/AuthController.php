@@ -2,9 +2,8 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Merchant;
+use App\Models\Store;
 use App\Models\User;
-use Collator;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -25,20 +24,28 @@ class AuthController extends Controller
     public function register(Request $request): RedirectResponse
     {
         $validated = $request->validate([
-            'name'     => ['required', 'string', 'max:255'],
-            'email'    => ['required', 'string', 'email', 'max:255', 'unique:users,email'],
-            'phone'    => ['nullable', 'string', 'max:20', 'regex:/^[0-9+\-\s]+$/'],
-            'password' => ['required', 'confirmed', Password::min(8)],
+            'name'            => ['required', 'string', 'max:255'],
+            'email'           => ['required', 'string', 'email', 'max:255', 'unique:users,email'],
+            'phone'           => ['nullable', 'string', 'max:20', 'regex:/^[0-9+\-\s]+$/'],
+            'password'        => ['required', 'confirmed', Password::min(8)],
             // Admin TIDAK boleh mendaftar lewat form publik -> hanya customer/merchant
-            'role'     => ['required', 'in:customer,merchant'],
-            // Data toko wajib hanya jika mendaftar sebagai merchant
-            'store_name' => ['required_if:role,merchant', 'nullable', 'string', 'max:255'],
-            'address'    => ['required_if:role,merchant', 'nullable', 'string', 'max:500'],
+            'role'            => ['required', 'in:customer,merchant'],
+            // Data toko & titik lokasi wajib hanya jika mendaftar sebagai merchant
+            'store_name'      => ['required_if:role,merchant', 'nullable', 'string', 'max:255'],
+            'address'         => ['required_if:role,merchant', 'nullable', 'string', 'max:500'],
+            'google_maps_url' => ['nullable', 'url', 'max:500'],
+            'latitude'        => ['required_if:role,merchant', 'nullable', 'numeric', 'between:-90,90'],
+            'longitude'       => ['required_if:role,merchant', 'nullable', 'numeric', 'between:-180,180'],
         ], [
-            'email.unique'            => 'Email ini sudah terdaftar.',
-            'password.confirmed'      => 'Konfirmasi password tidak cocok.',
-            'store_name.required_if'  => 'Nama toko wajib diisi untuk akun merchant.',
-            'address.required_if'     => 'Alamat toko wajib diisi untuk akun merchant.',
+            'email.unique'              => 'Email ini sudah terdaftar.',
+            'password.confirmed'        => 'Konfirmasi password tidak cocok.',
+            'store_name.required_if'    => 'Nama toko wajib diisi untuk akun merchant.',
+            'address.required_if'       => 'Alamat toko wajib diisi untuk akun merchant.',
+            'google_maps_url.url'       => 'Format tautan Google Maps tidak valid.',
+            'latitude.required_if'      => 'Silakan tentukan titik lokasi toko pada peta sebelum mendaftar.',
+            'longitude.required_if'     => 'Titik koordinat bujur (longitude) toko wajib ditentukan pada peta.',
+            'latitude.between'          => 'Nilai latitude harus berada di antara -90 dan 90.',
+            'longitude.between'         => 'Nilai longitude harus berada di antara -180 dan 180.',
         ]);
 
         // Transaksi: user & profil toko harus sukses bersama-sama
@@ -52,11 +59,15 @@ class AuthController extends Controller
             ]);
 
             if ($user->role === 'merchant') {
-                Merchant::create([
+                Store::create([
                     'user_id'             => $user->id,
-                    'store_name'          => $validated['store_name'],
+                    'name'                => $validated['store_name'],
                     'address'             => $validated['address'],
-                    'status_verification' => 'pending', // menunggu verifikasi admin
+                    'latitude'            => isset($validated['latitude']) ? (float) $validated['latitude'] : null,
+                    'longitude'           => isset($validated['longitude']) ? (float) $validated['longitude'] : null,
+                    'google_maps_url'     => $validated['google_maps_url'] ?? null,
+                    'phone'               => $user->phone,
+                    'verification_status' => 'pending', // menunggu verifikasi admin
                 ]);
             }
 
@@ -114,9 +125,9 @@ class AuthController extends Controller
     private function redirectUserByRole(User $user): RedirectResponse
     {
         return match ($user->role) {
-            'admin'    => redirect('/admin/dashboard'),
-            'merchant' => redirect('/merchant/dashboard'),
-            default    => redirect('/katalog'), // customer
+            'admin'             => redirect('/admin/dashboard'),
+            'merchant', 'mitra' => redirect('/mitra/dashboard'),
+            default             => redirect('/'), // customer langsung masuk ke halaman Home
         };
     }
 }
