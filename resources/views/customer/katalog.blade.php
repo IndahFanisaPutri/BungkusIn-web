@@ -125,7 +125,7 @@
     {{-- ====== GRID PRODUK (SAMA DENGAN DASHBOARD / BERANDA) ====== --}}
     @if ($produk->isEmpty())
         <div class="mt-4 rounded-3xl border border-dashed border-stone-300 bg-white px-6 py-16 text-center">
-            <p class="text-4xl" aria-hidden="true">🔍</p>
+            <p class="text-4xl" aria-hidden="true"></p>
             <p class="mt-3 font-bold text-stone-900">Belum ada paket yang cocok</p>
             <p class="text-sm text-stone-500">Coba ubah kata kunci atau reset filter.</p>
             <a href="{{ route('katalog.index') }}" class="mt-5 inline-flex rounded-full bg-orange-600 px-6 py-2.5 font-medium text-white hover:bg-orange-700">Reset filter</a>
@@ -134,7 +134,7 @@
         <div class="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             @foreach ($produk as $p)
                 <div class="produk-nama-tebal relative h-full"
-                     @if (!empty($p->jarak_teks)) data-jarak-toko="📍 {{ $p->jarak_teks }}" @endif>
+                     @if (!empty($p->jarak_teks)) data-jarak-toko=" {{ $p->jarak_teks }}" @endif>
                     <x-produk-card :p="$p" />
                 </div>
             @endforeach

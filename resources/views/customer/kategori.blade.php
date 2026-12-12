@@ -4,14 +4,14 @@
 @section('content')
     @php
         $fotoKategori = [
-            'roti-pastry'   => 'images/kategori/roti-pastry.jpg',
-            'roti-dan-pastry' => 'images/kategori/roti-pastry.jpg',
-            'kafe-minuman'  => 'images/kategori/kafe-minuman.jpg',
+            'roti-pastry'      => 'images/kategori/roti-pastry.jpg',
+            'roti-dan-pastry'  => 'images/kategori/roti-pastry.jpg',
+            'kafe-minuman'     => 'images/kategori/kafe-minuman.jpg',
             'kafe-dan-minuman' => 'images/kategori/kafe-minuman.jpg',
-            'kue-cake'      => 'images/kategori/kue-cake.jpg',
-            'kue-dan-cake'  => 'images/kategori/kue-cake.jpg',
-            'makanan-berat' => 'images/kategori/makanan-berat.jpg',
-            'paket-misteri' => 'images/kategori/paket-misteri.jpg',
+            'kue-cake'         => 'images/kategori/kue-cake.jpg',
+            'kue-dan-cake'     => 'images/kategori/kue-cake.jpg',
+            'makanan-berat'    => 'images/kategori/makanan-berat.jpg',
+            'paket-misteri'    => 'images/kategori/paket-misteri.jpg',
         ];
     @endphp
 
@@ -44,11 +44,21 @@
                 } elseif (!empty($pathMapping) && file_exists(public_path($pathMapping))) {
                     $srcFoto = asset($pathMapping);
                 }
+
+                $jumlahItem = (int) (
+                    $k->jumlah
+                    ?? $k->jumlah_produk
+                    ?? $k->produk_count
+                    ?? $k->paket_count
+                    ?? (isset($k->produks) ? $k->produks->count() : 0)
+                );
             @endphp
 
             <a href="{{ route('katalog.index', ['kategori' => $k->slug]) }}"
-               class="group flex items-center gap-5 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-orange-300 hover:shadow-md">
-                <span class="relative grid h-24 w-24 shrink-0 place-items-center overflow-hidden rounded-2xl bg-[#FAF3E8] transition group-hover:bg-orange-50">
+               style="border: 1px solid #e7e5e4;"
+               class="group flex items-center gap-5 rounded-3xl bg-white p-5 shadow-2xs transition hover:-translate-y-0.5 hover:border-orange-300 hover:shadow-md">
+                <span style="background-color: #FAF8F5; border: 1px solid #f5f5f4;"
+                      class="relative grid h-24 w-24 shrink-0 place-items-center overflow-hidden rounded-2xl transition group-hover:bg-orange-50">
                     @if ($srcFoto)
                         <img src="{{ $srcFoto }}"
                              alt="{{ $k->nama }}"
@@ -58,13 +68,19 @@
                     @endif
                 </span>
                 <div class="min-w-0">
-                    <h2 class="text-lg font-bold text-stone-900">{{ $k->nama }}</h2>
+                    <h2 class="text-lg font-bold text-stone-900 transition group-hover:text-orange-600">{{ $k->nama }}</h2>
                     <p class="mt-0.5 text-sm text-stone-500">{{ $k->deskripsi }}</p>
-                    <p class="mt-2">
-                        @if ($k->jumlah > 0)
-                            <x-badge tone="emerald">{{ $k->jumlah }} paket tersedia</x-badge>
+                    <p class="mt-2.5">
+                        @if ($jumlahItem > 0)
+                            <span style="background-color: #d1fae5; color: #065f46; border: 1px solid #6ee7b7;"
+                                  class="inline-flex items-center gap-1 rounded-full px-3 py-0.5 text-xs font-bold tabular-nums">
+                                <span>{{ $jumlahItem }} produk tersedia</span>
+                            </span>
                         @else
-                            <x-badge>Belum ada paket</x-badge>
+                            <span style="background-color: #f5f5f4; color: #57534e; border: 1px solid #e7e5e4;"
+                                  class="inline-flex items-center rounded-full px-3 py-0.5 text-xs font-semibold">
+                                Belum ada paket
+                            </span>
                         @endif
                     </p>
                 </div>

@@ -4,32 +4,53 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Schema;
 
 class Order extends Model
 {
     protected $fillable = [
-        'order_code', 'customer_id', 'store_id', 'total_amount',
-        'payment_status', 'fulfillment_status', 'qr_code_path',
+        'order_id',
+        'order_code',
+        'user_id',
+        'customer_id',
+        'store_id',
+        'customer_name',
+        'customer_email',
+        'customer_phone',
+        'payment_method',
+        'payment_status',
+        'midtrans_transaction_id',
+        'midtrans_status',
+        'snap_token',
+        'subtotal',
+        'discount_amount',
+        'total_amount',
+        'status',
+        'tickets_payload',
+        'paid_at',
     ];
 
     protected $casts = [
-        'total_amount' => 'decimal:2',
+        'tickets_payload' => 'array',
+        'paid_at'         => 'datetime',
     ];
 
-    // Nama relasi "customer" agar lebih deskriptif; FK eksplisit karena bukan user_id
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
     public function customer(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'customer_id');
+        $foreignKey = Schema::hasColumn($this->getTable(), 'customer_id')
+            ? 'customer_id'
+            : 'user_id';
+
+        return $this->belongsTo(User::class, $foreignKey);
     }
 
     public function store(): BelongsTo
     {
         return $this->belongsTo(Store::class);
-    }
-
-    public function items(): HasMany
-    {
-        return $this->hasMany(OrderItem::class);
     }
 }

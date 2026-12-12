@@ -9,7 +9,7 @@
 
     @if ($items->isEmpty())
         <div class="mt-6 rounded-3xl border border-dashed border-stone-300 bg-white px-6 py-20 text-center">
-            <p class="text-5xl" aria-hidden="true">🛍️</p>
+            <p class="text-5xl" aria-hidden="true"></p>
             <p class="mt-4 text-lg font-bold text-stone-900">Keranjang Anda masih kosong</p>
             <p class="text-sm text-stone-500">Yuk selamatkan makanan lezat dari toko di sekitar Anda.</p>
             <a href="{{ route('katalog.index') }}" class="mt-6 inline-flex rounded-full bg-orange-600 px-7 py-3 font-medium text-white shadow-sm transition hover:bg-orange-700">Lihat Katalog Sisa</a>
@@ -19,7 +19,7 @@
             $adaTidakTersedia = $items->contains(fn ($item) => ! ($item->tersedia ?? true));
             $potonganVoucher = (int) ($ringkas->potongan ?? 0);
             $potonganHemat = (int) ($ringkas->hemat_harga ?? 0);
-            $subtotalAwal = max(1, (int) ($ringkas->subtotal ?? 0));
+            $subtotalDiskonAwal = max(1, (int) ($ringkas->subtotal ?? 0));
             $metodeTerpilih = old('metode', array_key_first($metode ?? []) ?? 'qris');
             $dataMetodeTerpilih = $metode[$metodeTerpilih] ?? (reset($metode) ?: ['ikon' => '💳', 'nama' => 'QRIS', 'info' => 'Semua e-wallet & mobile banking']);
             $storageKeyCentang = 'bungkusin_keranjang_terpilih_' . (auth()->id() ?? 'guest');
@@ -32,8 +32,8 @@
             <div class="space-y-6 lg:col-span-2">
 
                 <section class="rounded-3xl border border-stone-200 bg-white shadow-sm">
-                    {{-- HEADER ATAS: JUDUL DI KIRI & TOMBOL HAPUS DI ATAS SISI KANAN --}}
-                    <div class="flex items-center justify-between gap-3 border-b border-stone-100 px-6 py-4">
+                    {{-- HEADER ATAS: JUDUL DI KIRI & PILIH SEMUA + HAPUS DI UJUNG KANAN --}}
+                    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 px-6 py-4">
                         <div class="flex flex-wrap items-center gap-2">
                             <h2 class="text-lg font-bold text-stone-900">Paket Pilihan ({{ $ringkas->jumlah_item }} porsi)</h2>
                             @if ($adaTidakTersedia)
@@ -43,11 +43,20 @@
                             @endif
                         </div>
 
-                        <button type="button" id="btn-buka-konfirmasi-hapus"
-                                class="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-3.5 py-1.5 text-xs font-bold text-red-600 transition hover:bg-red-600 hover:text-white">
-                            <span>Hapus</span>
-                            <span id="badge-jumlah-terpilih" class="hidden rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-extrabold text-white">0</span>
-                        </button>
+                        <div class="flex items-center gap-2">
+                            <label class="inline-flex cursor-pointer items-center gap-2 rounded-full border border-stone-200 bg-[#FAF8F5] px-3.5 py-1.5 text-xs font-bold text-stone-700 transition hover:border-orange-300 hover:text-orange-600">
+                                <input type="checkbox"
+                                       id="checkbox-pilih-semua"
+                                       class="h-[16px] w-[16px] rounded border-stone-300 text-orange-600 focus:ring-orange-500">
+                                <span>Pilih Semua</span>
+                            </label>
+
+                            <button type="button" id="btn-buka-konfirmasi-hapus"
+                                    class="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-3.5 py-1.5 text-xs font-bold text-red-600 transition hover:bg-red-600 hover:text-white">
+                                <span>Hapus</span>
+                                <span id="badge-jumlah-terpilih" class="hidden rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-extrabold text-white">0</span>
+                            </button>
+                        </div>
                     </div>
 
                     {{-- FORM HAPUS PRODUK TERCENTANG --}}
@@ -58,14 +67,15 @@
                         <input type="hidden" name="mode" value="semua">
 
                         <div>
-                            @foreach ($itemsPerToko as $grupToko)
+                            @foreach ($itemsPerToko as $idxToko => $grupToko)
                                 @php
                                     $tokoGrup = $grupToko->first()->produk->toko ?? (object) ['nama' => 'Mitra Toko', 'alamat' => ''];
                                     $namaTokoGrup = $tokoGrup->nama ?? 'Mitra Toko';
+                                    $idGrupToko = 'grup-toko-' . \Illuminate\Support\Str::slug((string) $idxToko . '-' . $namaTokoGrup);
                                 @endphp
 
                                 <div class="bg-white">
-                                    {{-- PEMBATAS NAMA TOKO TANPA LOGO DAN TANPA GARIS PEMBATAS --}}
+                                    {{-- PEMBATAS NAMA TOKO --}}
                                     <div class="flex flex-wrap items-center justify-between gap-2 bg-[#FAF6F0]/70 px-6 pt-3.5 pb-1.5">
                                         <span class="text-sm font-bold text-stone-900">{{ $namaTokoGrup }}</span>
                                         @if (!empty($tokoGrup->alamat))
@@ -82,8 +92,10 @@
                                                 $qtyItem = (int) ($i->qty ?? 0);
                                                 $hargaDiskon = (int) ($p->harga_diskon ?? 0);
                                                 $hargaNormal = (int) ($p->harga_normal ?? $hargaDiskon);
-                                                $subtotalItem = $tersedia ? ($hargaDiskon * $qtyItem) : 0;
-                                                $hematItem = $tersedia ? (max(0, $hargaNormal - $hargaDiskon) * $qtyItem) : 0;
+                                                $hargaDicoret = max($hargaNormal, $hargaDiskon);
+                                                $subtotalDicoretItem = $tersedia ? ($hargaDicoret * $qtyItem) : 0;
+                                                $subtotalDiskonItem = $tersedia ? ($hargaDiskon * $qtyItem) : 0;
+                                                $hematItem = $tersedia ? (max(0, $hargaDicoret - $hargaDiskon) * $qtyItem) : 0;
                                             @endphp
                                             <li @class([
                                                 'flex flex-col gap-4 px-6 py-5 transition sm:flex-row sm:items-center sm:justify-between',
@@ -96,9 +108,11 @@
                                                         <input type="checkbox"
                                                                name="produk_ids[]"
                                                                value="{{ $p->id }}"
+                                                               data-group-member="{{ $idGrupToko }}"
                                                                data-item-nama="{{ $p->nama }}"
                                                                data-qty="{{ $qtyItem }}"
-                                                               data-subtotal="{{ $subtotalItem }}"
+                                                               data-subtotal-dicoret="{{ $subtotalDicoretItem }}"
+                                                               data-subtotal-diskon="{{ $subtotalDiskonItem }}"
                                                                data-hemat="{{ $hematItem }}"
                                                                data-tersedia="{{ $tersedia ? '1' : '0' }}"
                                                                class="checkbox-hapus-produk h-[18px] w-[18px] rounded border-stone-300 text-orange-600 focus:ring-orange-500">
@@ -153,7 +167,7 @@
                                                         @if ($tersedia)
                                                             <p class="pt-0.5 text-base">
                                                                 <span class="font-bold text-orange-600">{{ $rp($p->harga_diskon) }}</span>
-                                                                <span class="text-sm text-stone-400 line-through">{{ $rp($p->harga_normal) }}</span>
+                                                                <span class="text-sm text-stone-400 line-through">{{ $rp($hargaDicoret) }}</span>
                                                             </p>
                                                         @else
                                                             <div class="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-100 px-3 py-0.5 text-xs font-bold text-red-700">
@@ -233,7 +247,7 @@
                    data-voucher-aktif="{{ ($ringkas->voucher_kode && $potonganVoucher > 0) ? '1' : '0' }}"
                    data-voucher-potongan="{{ $potonganVoucher }}"
                    data-voucher-kode="{{ $ringkas->voucher_kode ?? '' }}"
-                   data-subtotal-awal="{{ $subtotalAwal }}">
+                   data-subtotal-diskon-awal="{{ $subtotalDiskonAwal }}">
                 <div class="sticky top-24 rounded-3xl border border-stone-200 bg-white p-6 shadow-sm">
                     <h2 class="text-lg font-bold text-stone-900">Ringkasan Pesanan</h2>
 
@@ -242,7 +256,7 @@
                         @csrf
                         <div class="flex items-center justify-between gap-2">
                             <label for="btn-toggle-metode" class="text-xs font-bold uppercase tracking-wider text-stone-600">Metode Pembayaran</label>
-                            <x-badge tone="sky">Midtrans (simulasi)</x-badge>
+                            <x-badge tone="sky">Midtrans Snap</x-badge>
                         </div>
 
                         <div id="picker-metode-pembayaran" class="relative mt-2">
@@ -358,7 +372,7 @@
                     </dl>
 
                     <div class="mt-4 rounded-2xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-                        🌱 Total hemat Anda <strong id="ringkasan-total-hemat">Rp 0</strong> dari harga normal.
+                         Total hemat Anda <strong id="ringkasan-total-hemat">Rp 0</strong> dari harga normal.
                     </div>
 
                     <p id="info-belum-terpilih" class="mt-4 rounded-2xl border border-stone-200 bg-stone-50 px-4 py-3 text-xs font-medium text-stone-600">
@@ -376,7 +390,7 @@
                                 class="mt-5 min-h-12 w-full cursor-not-allowed rounded-full bg-stone-300 py-3 font-bold text-stone-500 shadow-sm transition">
                             Bayar Sekarang
                         </button>
-                        <p class="mt-3 text-center text-xs text-stone-500">Simulasi: tidak ada uang sungguhan yang ditagih. Tiket pick-up dibuat otomatis.</p>
+                        <p class="mt-3 text-center text-xs text-stone-500">Pembayaran diproses melalui Midtrans Snap (Sandbox). Tiket pick-up dibuat otomatis.</p>
                     @else
                         <a href="{{ route('login') }}" id="btn-login-bayar" class="mt-5 flex min-h-12 w-full items-center justify-center rounded-full bg-orange-600 py-3 font-bold text-white shadow-sm transition hover:bg-orange-700">Masuk untuk Membayar</a>
                         <p class="mt-3 text-center text-xs text-stone-500">Isi keranjang Anda tetap tersimpan setelah masuk.</p>
@@ -430,321 +444,365 @@
 <script>
     // 1 kolom Metode Pembayaran: klik kolom untuk membuka/menutup opsi pembayaran
     (() => {
-        const picker = document.getElementById('picker-metode-pembayaran');
-        const btnToggle = document.getElementById('btn-toggle-metode');
-        const panelOpsi = document.getElementById('panel-opsi-metode');
-        const panah = document.getElementById('panah-metode');
-        const ikonAktif = document.getElementById('ikon-metode-aktif');
-        const namaAktif = document.getElementById('nama-metode-aktif');
-        const infoAktif = document.getElementById('info-metode-aktif');
-        const radios = Array.from(document.querySelectorAll('.input-opsi-metode'));
+        try {
+            const picker = document.getElementById('picker-metode-pembayaran');
+            const btnToggle = document.getElementById('btn-toggle-metode');
+            const panelOpsi = document.getElementById('panel-opsi-metode');
+            const panah = document.getElementById('panah-metode');
+            const ikonAktif = document.getElementById('ikon-metode-aktif');
+            const namaAktif = document.getElementById('nama-metode-aktif');
+            const infoAktif = document.getElementById('info-metode-aktif');
+            const radios = Array.from(document.querySelectorAll('.input-opsi-metode'));
 
-        if (!btnToggle || !panelOpsi) return;
+            if (!btnToggle || !panelOpsi) return;
 
-        const setTerbuka = (buka) => {
-            panelOpsi.classList.toggle('hidden', !buka);
-            btnToggle.setAttribute('aria-expanded', buka ? 'true' : 'false');
-            panah?.classList.toggle('rotate-180', buka);
-        };
+            const setTerbuka = (buka) => {
+                panelOpsi.classList.toggle('hidden', !buka);
+                btnToggle.setAttribute('aria-expanded', buka ? 'true' : 'false');
+                panah?.classList.toggle('rotate-180', buka);
+            };
 
-        const sinkronMetodeAktif = () => {
-            const terpilih = radios.find((r) => r.checked);
-            if (!terpilih) return;
-            if (ikonAktif) ikonAktif.textContent = terpilih.dataset.ikon || '💳';
-            if (namaAktif) namaAktif.textContent = terpilih.dataset.nama || terpilih.value;
-            if (infoAktif) infoAktif.textContent = terpilih.dataset.info || '';
-        };
+            const sinkronMetodeAktif = () => {
+                const terpilih = radios.find((r) => r.checked);
+                if (!terpilih) return;
+                if (ikonAktif) ikonAktif.textContent = terpilih.dataset.ikon || '💳';
+                if (namaAktif) namaAktif.textContent = terpilih.dataset.nama || terpilih.value;
+                if (infoAktif) infoAktif.textContent = terpilih.dataset.info || '';
+            };
 
-        btnToggle.addEventListener('click', () => {
-            const sedangBuka = !panelOpsi.classList.contains('hidden');
-            setTerbuka(!sedangBuka);
-        });
-
-        radios.forEach((radio) => {
-            radio.addEventListener('change', () => {
-                sinkronMetodeAktif();
-                setTerbuka(false);
+            btnToggle.addEventListener('click', () => {
+                const sedangBuka = !panelOpsi.classList.contains('hidden');
+                setTerbuka(!sedangBuka);
             });
-        });
 
-        document.addEventListener('click', (e) => {
-            if (picker && !picker.contains(e.target)) {
-                setTerbuka(false);
-            }
-        });
+            radios.forEach((radio) => {
+                radio.addEventListener('change', () => {
+                    sinkronMetodeAktif();
+                    setTerbuka(false);
+                });
+            });
 
-        document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && !panelOpsi.classList.contains('hidden')) {
-                setTerbuka(false);
-            }
-        });
+            document.addEventListener('click', (e) => {
+                if (picker && !picker.contains(e.target)) {
+                    setTerbuka(false);
+                }
+            });
 
-        sinkronMetodeAktif();
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && !panelOpsi.classList.contains('hidden')) {
+                    setTerbuka(false);
+                }
+            });
+
+            sinkronMetodeAktif();
+        } catch (err) {
+            console.error('Error picker metode pembayaran:', err);
+        }
     })();
 
-    // Logika centang produk + pertahankan centang saat +/- jumlah + hitung otomatis Ringkasan Pesanan
+    // Logika centang produk + Pilih Semua di ujung kanan + Subtotal total harga dicoret + hitung otomatis Ringkasan Pesanan
     (() => {
-        const checkboxes = Array.from(document.querySelectorAll('.checkbox-hapus-produk'));
-        const panelRingkasan = document.getElementById('ringkasan-pesanan-panel');
-        const elJumlah = document.getElementById('ringkasan-jumlah-pesanan');
-        const elSubtotal = document.getElementById('ringkasan-subtotal');
-        const elHemat = document.getElementById('ringkasan-potongan-hemat');
-        const elVoucher = document.getElementById('ringkasan-potongan-voucher');
-        const elLabelVoucher = document.getElementById('ringkasan-label-voucher');
-        const elTotalBayar = document.getElementById('ringkasan-total-bayar');
-        const elTotalHemat = document.getElementById('ringkasan-total-hemat');
-        const elInfoBelumPilih = document.getElementById('info-belum-terpilih');
-        const btnBayar = document.getElementById('btn-bayar-sekarang');
-        const formBayar = document.getElementById('form-bayar');
-        const formVoucher = document.getElementById('form-pakai-voucher');
-        const formsUbahQty = Array.from(document.querySelectorAll('.form-ubah-qty'));
+        try {
+            const checkboxes = Array.from(document.querySelectorAll('.checkbox-hapus-produk'));
+            const pilihSemuaGlobal = document.getElementById('checkbox-pilih-semua');
+            const panelRingkasan = document.getElementById('ringkasan-pesanan-panel');
+            const elJumlah = document.getElementById('ringkasan-jumlah-pesanan');
+            const elSubtotal = document.getElementById('ringkasan-subtotal');
+            const elHemat = document.getElementById('ringkasan-potongan-hemat');
+            const elVoucher = document.getElementById('ringkasan-potongan-voucher');
+            const elLabelVoucher = document.getElementById('ringkasan-label-voucher');
+            const elTotalBayar = document.getElementById('ringkasan-total-bayar');
+            const elTotalHemat = document.getElementById('ringkasan-total-hemat');
+            const elInfoBelumPilih = document.getElementById('info-belum-terpilih');
+            const btnBayar = document.getElementById('btn-bayar-sekarang');
+            const formBayar = document.getElementById('form-bayar');
+            const formVoucher = document.getElementById('form-pakai-voucher');
+            const formsUbahQty = Array.from(document.querySelectorAll('.form-ubah-qty'));
 
-        const btnBukaModal = document.getElementById('btn-buka-konfirmasi-hapus');
-        const badgeJumlah = document.getElementById('badge-jumlah-terpilih');
-        const modal = document.getElementById('modal-konfirmasi-hapus');
-        const deskripsiModal = document.getElementById('deskripsi-modal-hapus');
-        const daftarProduk = document.getElementById('daftar-produk-hapus');
-        const btnTidak = document.getElementById('btn-batal-hapus');
-        const btnYa = document.getElementById('btn-ya-hapus');
-        const formHapus = document.getElementById('form-hapus-terpilih');
-        const toastPeringatan = document.getElementById('toast-peringatan-centang');
+            const btnBukaModal = document.getElementById('btn-buka-konfirmasi-hapus');
+            const badgeJumlah = document.getElementById('badge-jumlah-terpilih');
+            const modal = document.getElementById('modal-konfirmasi-hapus');
+            const deskripsiModal = document.getElementById('deskripsi-modal-hapus');
+            const daftarProduk = document.getElementById('daftar-produk-hapus');
+            const btnTidak = document.getElementById('btn-batal-hapus');
+            const btnYa = document.getElementById('btn-ya-hapus');
+            const formHapus = document.getElementById('form-hapus-terpilih');
+            const toastPeringatan = document.getElementById('toast-peringatan-centang');
 
-        if (!btnBukaModal || !modal || !formHapus) return;
+            if (!checkboxes.length) return;
 
-        const storageKey = panelRingkasan?.dataset.storageKey || 'bungkusin_keranjang_terpilih';
-        const voucherAktif = panelRingkasan?.dataset.voucherAktif === '1';
-        const voucherPotonganAsli = Number(panelRingkasan?.dataset.voucherPotongan || 0);
-        const subtotalAwal = Math.max(1, Number(panelRingkasan?.dataset.subtotalAwal || 1));
-        const adaTidakTersediaGlobal = checkboxes.some((cb) => cb.dataset.tersedia === '0');
+            const storageKey = panelRingkasan?.dataset.storageKey || 'bungkusin_keranjang_terpilih';
+            const voucherAktif = panelRingkasan?.dataset.voucherAktif === '1';
+            const voucherPotonganAsli = Number(panelRingkasan?.dataset.voucherPotongan || 0);
+            const subtotalDiskonAwal = Math.max(1, Number(panelRingkasan?.dataset.subtotalDiskonAwal || 1));
+            const adaTidakTersediaGlobal = checkboxes.some((cb) => cb.dataset.tersedia === '0');
 
-        const formatRupiah = (angka) => 'Rp ' + Math.max(0, Math.round(angka)).toLocaleString('id-ID');
+            const formatRupiah = (angka) => 'Rp ' + Math.max(0, Math.round(angka)).toLocaleString('id-ID');
 
-        const simpanCentangKeStorage = () => {
-            try {
-                const idsTerpilih = checkboxes.filter((cb) => cb.checked).map((cb) => String(cb.value));
-                sessionStorage.setItem(storageKey, JSON.stringify(idsTerpilih));
-            } catch (_) {}
-        };
+            const simpanCentangKeStorage = () => {
+                try {
+                    const idsTerpilih = checkboxes.filter((cb) => cb.checked).map((cb) => String(cb.value));
+                    sessionStorage.setItem(storageKey, JSON.stringify(idsTerpilih));
+                } catch (_) {}
+            };
 
-        const pulihkanCentangDariStorage = () => {
-            try {
-                const raw = sessionStorage.getItem(storageKey);
-                if (!raw) return;
-                const tersimpan = JSON.parse(raw);
-                if (!Array.isArray(tersimpan)) return;
-                const setIds = new Set(tersimpan.map(String));
-                checkboxes.forEach((cb) => {
-                    if (setIds.has(String(cb.value))) {
-                        cb.checked = true;
-                    }
+            const pulihkanCentangDariStorage = () => {
+                try {
+                    const raw = sessionStorage.getItem(storageKey);
+                    if (!raw) return;
+                    const tersimpan = JSON.parse(raw);
+                    if (!Array.isArray(tersimpan)) return;
+                    const setIds = new Set(tersimpan.map(String));
+                    checkboxes.forEach((cb) => {
+                        if (setIds.has(String(cb.value))) {
+                            cb.checked = true;
+                        }
+                    });
+                } catch (_) {}
+            };
+
+            const sinkronStatusPilihSemua = () => {
+                if (!pilihSemuaGlobal) return;
+                const semuaDicentang = checkboxes.length > 0 && checkboxes.every((cb) => cb.checked);
+                const sebagianDicentang = checkboxes.some((cb) => cb.checked) && !semuaDicentang;
+                pilihSemuaGlobal.checked = semuaDicentang;
+                pilihSemuaGlobal.indeterminate = sebagianDicentang;
+            };
+
+            let toastTimer = null;
+            const tampilkanPeringatan = (pesan) => {
+                if (!toastPeringatan) return;
+                if (pesan) toastPeringatan.textContent = pesan;
+                toastPeringatan.classList.remove('hidden');
+                requestAnimationFrame(() => {
+                    toastPeringatan.classList.remove('opacity-0', 'translate-y-2');
                 });
-            } catch (_) {}
-        };
+                clearTimeout(toastTimer);
+                toastTimer = setTimeout(() => {
+                    toastPeringatan.classList.add('opacity-0', 'translate-y-2');
+                    setTimeout(() => toastPeringatan.classList.add('hidden'), 200);
+                }, 2600);
+            };
 
-        let toastTimer = null;
-        const tampilkanPeringatan = (pesan) => {
-            if (!toastPeringatan) return;
-            if (pesan) toastPeringatan.textContent = pesan;
-            toastPeringatan.classList.remove('hidden');
-            requestAnimationFrame(() => {
-                toastPeringatan.classList.remove('opacity-0', 'translate-y-2');
-            });
-            clearTimeout(toastTimer);
-            toastTimer = setTimeout(() => {
-                toastPeringatan.classList.add('opacity-0', 'translate-y-2');
-                setTimeout(() => toastPeringatan.classList.add('hidden'), 200);
-            }, 2600);
-        };
+            const hitungRingkasanTerpilih = () => {
+                try {
+                    sinkronStatusPilihSemua();
+                    const terpilih = checkboxes.filter((cb) => cb.checked);
 
-        const hitungRingkasanTerpilih = () => {
-            const terpilih = checkboxes.filter((cb) => cb.checked);
+                    if (badgeJumlah) {
+                        if (terpilih.length > 0) {
+                            badgeJumlah.textContent = String(terpilih.length);
+                            badgeJumlah.classList.remove('hidden');
+                        } else {
+                            badgeJumlah.classList.add('hidden');
+                        }
+                    }
 
-            if (badgeJumlah) {
-                if (terpilih.length > 0) {
-                    badgeJumlah.textContent = String(terpilih.length);
-                    badgeJumlah.classList.remove('hidden');
-                } else {
-                    badgeJumlah.classList.add('hidden');
+                    if (terpilih.length === 0) {
+                        if (elJumlah) elJumlah.textContent = '0 porsi';
+                        if (elSubtotal) elSubtotal.textContent = 'Rp 0';
+                        if (elHemat) {
+                            elHemat.textContent = 'Rp 0';
+                            elHemat.className = 'font-semibold text-stone-500';
+                        }
+                        if (elVoucher) {
+                            elVoucher.textContent = 'Rp 0';
+                            elVoucher.className = 'font-semibold text-stone-500';
+                        }
+                        if (elLabelVoucher) elLabelVoucher.classList.add('hidden');
+                        if (elTotalBayar) elTotalBayar.textContent = 'Rp 0';
+                        if (elTotalHemat) elTotalHemat.textContent = 'Rp 0';
+                        if (elInfoBelumPilih) elInfoBelumPilih.classList.remove('hidden');
+
+                        if (btnBayar) {
+                            btnBayar.disabled = true;
+                            btnBayar.className = 'mt-5 min-h-12 w-full cursor-not-allowed rounded-full bg-stone-300 py-3 font-bold text-stone-500 shadow-sm transition';
+                        }
+                        return;
+                    }
+
+                    let jumlahPorsi = 0;
+                    let subtotalDicoretTerpilih = 0;
+                    let subtotalDiskonTerpilih = 0;
+                    let hematTerpilih = 0;
+                    let adaItemTidakTersediaTerpilih = false;
+
+                    terpilih.forEach((cb) => {
+                        jumlahPorsi += Number(cb.dataset.qty || 0);
+                        subtotalDicoretTerpilih += Number(cb.dataset.subtotalDicoret || 0);
+                        subtotalDiskonTerpilih += Number(cb.dataset.subtotalDiskon || 0);
+                        hematTerpilih += Number(cb.dataset.hemat || 0);
+                        if (cb.dataset.tersedia === '0') {
+                            adaItemTidakTersediaTerpilih = true;
+                        }
+                    });
+
+                    const potonganVoucherTerpilih = (voucherAktif && subtotalDiskonTerpilih > 0)
+                        ? Math.min(subtotalDiskonTerpilih, Math.round((voucherPotonganAsli * subtotalDiskonTerpilih) / subtotalDiskonAwal))
+                        : 0;
+
+                    const totalBayar = Math.max(0, subtotalDiskonTerpilih - potonganVoucherTerpilih);
+                    const totalHemat = hematTerpilih + potonganVoucherTerpilih;
+
+                    if (elJumlah) elJumlah.textContent = `${jumlahPorsi} porsi`;
+                    if (elSubtotal) elSubtotal.textContent = formatRupiah(subtotalDicoretTerpilih);
+
+                    if (elHemat) {
+                        elHemat.textContent = hematTerpilih > 0 ? `− ${formatRupiah(hematTerpilih)}` : 'Rp 0';
+                        elHemat.className = hematTerpilih > 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-stone-500';
+                    }
+
+                    if (elVoucher) {
+                        elVoucher.textContent = potonganVoucherTerpilih > 0 ? `− ${formatRupiah(potonganVoucherTerpilih)}` : 'Rp 0';
+                        elVoucher.className = potonganVoucherTerpilih > 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-stone-500';
+                    }
+
+                    if (elLabelVoucher) {
+                        elLabelVoucher.classList.toggle('hidden', potonganVoucherTerpilih <= 0);
+                    }
+
+                    if (elTotalBayar) elTotalBayar.textContent = formatRupiah(totalBayar);
+                    if (elTotalHemat) elTotalHemat.textContent = formatRupiah(totalHemat);
+                    if (elInfoBelumPilih) elInfoBelumPilih.classList.add('hidden');
+
+                    const bolehBayar = !adaItemTidakTersediaTerpilih && !adaTidakTersediaGlobal;
+                    if (btnBayar) {
+                        btnBayar.disabled = !bolehBayar;
+                        btnBayar.className = bolehBayar
+                            ? 'mt-5 min-h-12 w-full rounded-full bg-orange-600 py-3 font-bold text-white shadow-sm transition hover:bg-orange-700'
+                            : 'mt-5 min-h-12 w-full cursor-not-allowed rounded-full bg-stone-300 py-3 font-bold text-stone-500 shadow-sm transition';
+                    }
+                } catch (err) {
+                    console.error('Gagal menghitung ringkasan terpilih:', err);
                 }
-            }
+            };
 
-            if (terpilih.length === 0) {
-                if (elJumlah) elJumlah.textContent = '0 porsi';
-                if (elSubtotal) elSubtotal.textContent = 'Rp 0';
-                if (elHemat) {
-                    elHemat.textContent = 'Rp 0';
-                    elHemat.className = 'font-semibold text-stone-500';
-                }
-                if (elVoucher) {
-                    elVoucher.textContent = 'Rp 0';
-                    elVoucher.className = 'font-semibold text-stone-500';
-                }
-                if (elLabelVoucher) elLabelVoucher.classList.add('hidden');
-                if (elTotalBayar) elTotalBayar.textContent = 'Rp 0';
-                if (elTotalHemat) elTotalHemat.textContent = 'Rp 0';
-                if (elInfoBelumPilih) elInfoBelumPilih.classList.remove('hidden');
-
-                if (btnBayar) {
-                    btnBayar.disabled = true;
-                    btnBayar.className = 'mt-5 min-h-12 w-full cursor-not-allowed rounded-full bg-stone-300 py-3 font-bold text-stone-500 shadow-sm transition';
-                }
-                return;
-            }
-
-            let jumlahPorsi = 0;
-            let subtotalTerpilih = 0;
-            let hematTerpilih = 0;
-            let adaItemTidakTersediaTerpilih = false;
-
-            terpilih.forEach((cb) => {
-                jumlahPorsi += Number(cb.dataset.qty || 0);
-                subtotalTerpilih += Number(cb.dataset.subtotal || 0);
-                hematTerpilih += Number(cb.dataset.hemat || 0);
-                if (cb.dataset.tersedia === '0') {
-                    adaItemTidakTersediaTerpilih = true;
-                }
-            });
-
-            const potonganVoucherTerpilih = (voucherAktif && subtotalTerpilih > 0)
-                ? Math.min(subtotalTerpilih, Math.round((voucherPotonganAsli * subtotalTerpilih) / subtotalAwal))
-                : 0;
-
-            const totalBayar = Math.max(0, subtotalTerpilih - potonganVoucherTerpilih);
-            const totalHemat = hematTerpilih + potonganVoucherTerpilih;
-
-            if (elJumlah) elJumlah.textContent = `${jumlahPorsi} porsi`;
-            if (elSubtotal) elSubtotal.textContent = formatRupiah(subtotalTerpilih);
-
-            if (elHemat) {
-                elHemat.textContent = hematTerpilih > 0 ? `− ${formatRupiah(hematTerpilih)}` : 'Rp 0';
-                elHemat.className = hematTerpilih > 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-stone-500';
-            }
-
-            if (elVoucher) {
-                elVoucher.textContent = potonganVoucherTerpilih > 0 ? `− ${formatRupiah(potonganVoucherTerpilih)}` : 'Rp 0';
-                elVoucher.className = potonganVoucherTerpilih > 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-stone-500';
-            }
-
-            if (elLabelVoucher) {
-                elLabelVoucher.classList.toggle('hidden', potonganVoucherTerpilih <= 0);
-            }
-
-            if (elTotalBayar) elTotalBayar.textContent = formatRupiah(totalBayar);
-            if (elTotalHemat) elTotalHemat.textContent = formatRupiah(totalHemat);
-            if (elInfoBelumPilih) elInfoBelumPilih.classList.add('hidden');
-
-            const bolehBayar = !adaItemTidakTersediaTerpilih && !adaTidakTersediaGlobal;
-            if (btnBayar) {
-                btnBayar.disabled = !bolehBayar;
-                btnBayar.className = bolehBayar
-                    ? 'mt-5 min-h-12 w-full rounded-full bg-orange-600 py-3 font-bold text-white shadow-sm transition hover:bg-orange-700'
-                    : 'mt-5 min-h-12 w-full cursor-not-allowed rounded-full bg-stone-300 py-3 font-bold text-stone-500 shadow-sm transition';
-            }
-        };
-
-        checkboxes.forEach((cb) => {
-            cb.addEventListener('change', () => {
+            pilihSemuaGlobal?.addEventListener('change', () => {
+                const centang = pilihSemuaGlobal.checked;
+                checkboxes.forEach((cb) => {
+                    cb.checked = centang;
+                });
                 simpanCentangKeStorage();
                 hitungRingkasanTerpilih();
             });
-        });
 
-        formsUbahQty.forEach((formQty) => {
-            formQty.addEventListener('submit', () => {
-                simpanCentangKeStorage();
-            });
-        });
-
-        const lampirkanIdTerpilihKeForm = (targetForm) => {
-            if (!targetForm) return;
-            targetForm.querySelectorAll('input[name="produk_ids[]"]').forEach((el) => el.remove());
-            checkboxes.filter((cb) => cb.checked).forEach((cb) => {
-                const hidden = document.createElement('input');
-                hidden.type = 'hidden';
-                hidden.name = 'produk_ids[]';
-                hidden.value = cb.value;
-                targetForm.appendChild(hidden);
-            });
-        };
-
-        formBayar?.addEventListener('submit', (e) => {
-            const terpilih = checkboxes.filter((cb) => cb.checked);
-            if (terpilih.length === 0) {
-                e.preventDefault();
-                tampilkanPeringatan('Centang kotak pada makanan terlebih dahulu sebelum melakukan pembayaran.');
-                return;
-            }
-            lampirkanIdTerpilihKeForm(formBayar);
-        });
-
-        formVoucher?.addEventListener('submit', () => {
-            simpanCentangKeStorage();
-            lampirkanIdTerpilihKeForm(formVoucher);
-        });
-
-        const tutupModal = () => {
-            modal.classList.add('hidden');
-            modal.classList.remove('flex');
-        };
-
-        btnBukaModal.addEventListener('click', () => {
-            const terpilih = checkboxes.filter((cb) => cb.checked);
-            if (terpilih.length === 0) {
-                tampilkanPeringatan('Centang kotak di samping produk terlebih dahulu sebelum menekan tombol Hapus.');
-                return;
-            }
-
-            if (deskripsiModal) {
-                deskripsiModal.textContent = terpilih.length === 1
-                    ? 'Apakah Anda yakin ingin menghapus produk berikut dari keranjang?'
-                    : `Apakah Anda yakin ingin menghapus ${terpilih.length} produk berikut dari keranjang?`;
-            }
-
-            if (daftarProduk) {
-                daftarProduk.innerHTML = '';
-                terpilih.forEach((cb) => {
-                    const li = document.createElement('li');
-                    li.textContent = cb.dataset.itemNama || `Produk #${cb.value}`;
-                    daftarProduk.appendChild(li);
+            checkboxes.forEach((cb) => {
+                cb.addEventListener('change', () => {
+                    simpanCentangKeStorage();
+                    hitungRingkasanTerpilih();
                 });
+            });
+
+            formsUbahQty.forEach((formQty) => {
+                formQty.addEventListener('submit', () => {
+                    simpanCentangKeStorage();
+                });
+            });
+
+            const lampirkanIdTerpilihKeForm = (targetForm) => {
+                if (!targetForm) return;
+                targetForm.querySelectorAll('input[name="produk_ids[]"]').forEach((el) => el.remove());
+                checkboxes.filter((cb) => cb.checked).forEach((cb) => {
+                    const hidden = document.createElement('input');
+                    hidden.type = 'hidden';
+                    hidden.name = 'produk_ids[]';
+                    hidden.value = cb.value;
+                    targetForm.appendChild(hidden);
+                });
+            };
+
+            formBayar?.addEventListener('submit', (e) => {
+                const terpilih = checkboxes.filter((cb) => cb.checked);
+                if (terpilih.length === 0) {
+                    e.preventDefault();
+                    tampilkanPeringatan('Centang kotak pada makanan terlebih dahulu sebelum melakukan pembayaran.');
+                    return;
+                }
+                lampirkanIdTerpilihKeForm(formBayar);
+            });
+
+            formVoucher?.addEventListener('submit', () => {
+                simpanCentangKeStorage();
+                lampirkanIdTerpilihKeForm(formVoucher);
+            });
+
+            const tutupModal = () => {
+                if (!modal) return;
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            };
+
+            btnBukaModal?.addEventListener('click', () => {
+                if (!modal) return;
+                const terpilih = checkboxes.filter((cb) => cb.checked);
+                if (terpilih.length === 0) {
+                    tampilkanPeringatan('Centang kotak di samping produk terlebih dahulu sebelum menekan tombol Hapus.');
+                    return;
+                }
+
+                if (deskripsiModal) {
+                    deskripsiModal.textContent = terpilih.length === 1
+                        ? 'Apakah Anda yakin ingin menghapus produk berikut dari keranjang?'
+                        : `Apakah Anda yakin ingin menghapus ${terpilih.length} produk berikut dari keranjang?`;
+                }
+
+                if (daftarProduk) {
+                    daftarProduk.innerHTML = '';
+                    terpilih.forEach((cb) => {
+                        const li = document.createElement('li');
+                        li.textContent = cb.dataset.itemNama || `Produk #${cb.value}`;
+                        daftarProduk.appendChild(li);
+                    });
+                }
+
+                modal.classList.remove('hidden');
+                modal.classList.add('flex');
+            });
+
+            btnTidak?.addEventListener('click', tutupModal);
+
+            modal?.addEventListener('click', (e) => {
+                if (e.target === modal) tutupModal();
+            });
+
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) {
+                    tutupModal();
+                }
+            });
+
+            btnYa?.addEventListener('click', () => {
+                if (!formHapus) return;
+                const terpilih = checkboxes.filter((cb) => cb.checked);
+                if (terpilih.length === 0) {
+                    tutupModal();
+                    return;
+                }
+
+                const setDihapus = new Set(terpilih.map((cb) => String(cb.value)));
+                try {
+                    const sisaTerpilih = checkboxes
+                        .filter((cb) => cb.checked && !setDihapus.has(String(cb.value)))
+                        .map((cb) => String(cb.value));
+                    sessionStorage.setItem(storageKey, JSON.stringify(sisaTerpilih));
+                } catch (_) {}
+
+                formHapus.submit();
+            });
+
+            const initRingkasan = () => {
+                pulihkanCentangDariStorage();
+                hitungRingkasanTerpilih();
+            };
+
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', initRingkasan);
+            } else {
+                initRingkasan();
             }
-
-            modal.classList.remove('hidden');
-            modal.classList.add('flex');
-        });
-
-        btnTidak?.addEventListener('click', tutupModal);
-
-        modal.addEventListener('click', (e) => {
-            if (e.target === modal) tutupModal();
-        });
-
-        document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && !modal.classList.contains('hidden')) {
-                tutupModal();
-            }
-        });
-
-        btnYa?.addEventListener('click', () => {
-            const terpilih = checkboxes.filter((cb) => cb.checked);
-            if (terpilih.length === 0) {
-                tutupModal();
-                return;
-            }
-
-            const setDihapus = new Set(terpilih.map((cb) => String(cb.value)));
-            try {
-                const sisaTerpilih = checkboxes
-                    .filter((cb) => cb.checked && !setDihapus.has(String(cb.value)))
-                    .map((cb) => String(cb.value));
-                sessionStorage.setItem(storageKey, JSON.stringify(sisaTerpilih));
-            } catch (_) {}
-
-            formHapus.submit();
-        });
-
-        pulihkanCentangDariStorage();
-        hitungRingkasanTerpilih();
+        } catch (err) {
+            console.error('Error logika keranjang:', err);
+        }
     })();
 </script>
 @endpush

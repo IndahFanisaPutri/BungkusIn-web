@@ -1,10 +1,12 @@
-
 <!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Masuk — BungkusIn</title>
+
+    <link rel="icon" type="image/svg+xml" href="{{ asset('favicon.svg') }}?v={{ file_exists(public_path('favicon.svg')) ? filemtime(public_path('favicon.svg')) : time() }}">
+    <link rel="shortcut icon" href="{{ asset('favicon.svg') }}?v={{ file_exists(public_path('favicon.svg')) ? filemtime(public_path('favicon.svg')) : time() }}">
 
     {{-- Font Roboto Condensed --}}
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -78,7 +80,8 @@
                     </label>
                     <input id="email" type="email" name="email" value="{{ old('email') }}"
                            required autofocus autocomplete="email" placeholder="nama@email.com"
-                           class="w-full rounded-xl border border-[#E3D8C6] bg-[#FDF5E9] px-3.5 py-3 text-[15px] text-stone-800 placeholder-stone-400
+                           style="padding-left: 16px; padding-right: 16px;"
+                           class="w-full rounded-xl border border-[#E3D8C6] bg-[#FDF5E9] py-3 text-[15px] text-stone-800 placeholder-stone-400
                                   transition focus:border-orange-500 focus:bg-white focus:outline-none focus:ring-4 focus:ring-orange-500/15">
                 </div>
 
@@ -86,10 +89,31 @@
                     <label for="password" class="mb-1.5 block text-[13px] font-medium uppercase tracking-wide text-stone-800">
                         Kata Sandi
                     </label>
-                    <input id="password" type="password" name="password"
-                           required autocomplete="current-password" placeholder="••••••••"
-                           class="w-full rounded-xl border border-[#E3D8C6] bg-[#FDF5E9] px-3.5 py-3 text-[15px] text-stone-800 placeholder-stone-400
-                                  transition focus:border-orange-500 focus:bg-white focus:outline-none focus:ring-4 focus:ring-orange-500/15">
+                    <div style="position: relative; width: 100%;">
+                        <input id="password" type="password" name="password"
+                               required autocomplete="current-password" placeholder="••••••••"
+                               style="padding-left: 16px; padding-right: 46px; width: 100%;"
+                               class="rounded-xl border border-[#E3D8C6] bg-[#FDF5E9] py-3 text-[15px] text-stone-800 placeholder-stone-400
+                                      transition focus:border-orange-500 focus:bg-white focus:outline-none focus:ring-4 focus:ring-orange-500/15">
+
+                        <button type="button"
+                                id="toggle-password"
+                                aria-label="Tampilkan kata sandi"
+                                aria-pressed="false"
+                                style="position: absolute; right: 10px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; background: transparent; border: none; cursor: pointer;"
+                                class="rounded-lg text-stone-500 transition hover:text-orange-600 focus:outline-none">
+                            {{-- Ikon Mata Terbuka (tampil saat sandi disembunyikan) --}}
+                            <svg id="icon-eye-open" style="width: 20px; height: 20px;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                            </svg>
+
+                            {{-- Ikon Mata Tercoret (tampil saat sandi terlihat) --}}
+                            <svg id="icon-eye-closed" style="width: 20px; height: 20px; display: none;" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
+                            </svg>
+                        </button>
+                    </div>
                 </div>
 
                 <label class="flex cursor-pointer items-center gap-2.5 text-sm text-stone-700">
@@ -114,10 +138,30 @@
 
             {{-- Pesan Dampak Lingkungan --}}
             <div class="mt-5 flex items-start gap-2.5 rounded-xl border border-emerald-400/60 bg-emerald-100/70 px-3.5 py-3 text-[13px] leading-snug text-stone-800">
-                <span aria-hidden="true" class="text-base leading-none"></span>
+                <span aria-hidden="true" class="text-base leading-none">🌱</span>
                 <p>Setiap kali kamu login &amp; transaksi, kamu membantu mengurangi sampah makanan harian!</p>
             </div>
         </div>
     </main>
+
+    <script>
+        (function () {
+            const passwordInput = document.getElementById('password');
+            const toggleBtn = document.getElementById('toggle-password');
+            const eyeOpen = document.getElementById('icon-eye-open');
+            const eyeClosed = document.getElementById('icon-eye-closed');
+
+            if (!passwordInput || !toggleBtn || !eyeOpen || !eyeClosed) return;
+
+            toggleBtn.addEventListener('click', function () {
+                const isPassword = passwordInput.type === 'password';
+                passwordInput.type = isPassword ? 'text' : 'password';
+                toggleBtn.setAttribute('aria-pressed', isPassword ? 'true' : 'false');
+                toggleBtn.setAttribute('aria-label', isPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi');
+                eyeOpen.style.display = isPassword ? 'none' : 'block';
+                eyeClosed.style.display = isPassword ? 'block' : 'none';
+            });
+        })();
+    </script>
 </body>
 </html>

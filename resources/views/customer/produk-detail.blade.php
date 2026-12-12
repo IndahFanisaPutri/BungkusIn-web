@@ -6,6 +6,11 @@
         $bisaBeli = $maksQty > 0 && $p->toko->buka;
         $prevUrl = url()->previous();
         $fallbackUrl = ($prevUrl && $prevUrl !== url()->current()) ? $prevUrl : route('katalog.index');
+        $ratingProduk = $p->rating ?? null;
+        $jmlUlasanProduk = (int) ($p->jml_ulasan ?? 0);
+        $daftarUlasanProduk = $ulasanProduk ?? collect();
+        $stokEfektif = (int) ($p->stok_efektif ?? 0);
+        $stokMenipis = $stokEfektif > 0 && $stokEfektif <= 3;
     @endphp
 
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -44,16 +49,48 @@
         <div class="space-y-2.5 lg:col-span-3">
             <section class="w-full rounded-3xl border border-stone-200 bg-white p-4 shadow-sm">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                    <x-badge tone="orange">{{ $p->kategori->nama }}</x-badge>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <x-badge tone="orange">{{ $p->kategori->nama }}</x-badge>
+
+                        {{-- Badge Rating Makanan --}}
+                        <span class="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-100 px-3 py-0.5 text-xs font-extrabold text-amber-950">
+                            <span class="text-amber-600" aria-hidden="true">★</span>
+                            @if (!is_null($ratingProduk) && is_numeric($ratingProduk) && (float) $ratingProduk > 0)
+                                <span>{{ number_format((float) $ratingProduk, 1, ',', '.') }}/5</span>
+                                <span class="font-semibold text-amber-900">({{ $jmlUlasanProduk }} ulasan)</span>
+                            @else
+                                <span class="font-semibold text-amber-900">Belum ada rating</span>
+                            @endif
+                        </span>
+
+                        {{-- Badge Sisa Stok di Samping Rating --}}
+                        @if ($stokEfektif < 1)
+                            <span class="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-100 px-3 py-0.5 text-xs font-extrabold text-stone-600">
+                                <span class="h-1.5 w-1.5 rounded-full bg-stone-400" aria-hidden="true"></span>
+                                <span>Habis (0 porsi)</span>
+                            </span>
+                        @elseif ($stokMenipis)
+                            <span class="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-3 py-0.5 text-xs font-extrabold text-red-700">
+                                <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-red-600" aria-hidden="true"></span>
+                                <span>Sisa {{ $stokEfektif }} porsi lagi!</span>
+                            </span>
+                        @else
+                            <span class="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-0.5 text-xs font-extrabold text-emerald-800">
+                                <span class="h-1.5 w-1.5 rounded-full bg-emerald-600" aria-hidden="true"></span>
+                                <span>Stok {{ $stokEfektif }} porsi</span>
+                            </span>
+                        @endif
+                    </div>
+
                     <a href="{{ route('toko.show', $p->toko_id) }}" style="font-weight: 900; font-size: 12px;" class="text-xs font-black tracking-tight text-stone-900 transition hover:text-orange-600">{{ $p->toko->nama }}</a>
                 </div>
 
-                <h1 class="mt-1 bg-gradient-to-r from-stone-950 via-stone-800 to-orange-600 bg-clip-text text-3xl font-black leading-none tracking-tight text-transparent sm:text-[34px]">{{ $p->nama }}</h1>
+                <h1 class="mt-1.5 bg-gradient-to-r from-stone-950 via-stone-800 to-orange-600 bg-clip-text text-3xl font-black leading-none tracking-tight text-transparent sm:text-[34px]">{{ $p->nama }}</h1>
                 <p class="mt-1 text-xs leading-snug text-stone-600">{{ $p->deskripsi }}</p>
 
-                <div class="mt-2.5 flex flex-wrap items-center gap-y-2">
-                    <span style="margin-right: 6px;" class="inline-block text-2xl font-black tracking-tight text-stone-950 sm:text-3xl" id="harga-satuan" data-harga="{{ $p->harga_diskon }}">{{ $rp($p->harga_diskon) }}</span>
-                    <span style="margin-right: 6px; transform: translateY(3px);" class="inline-block text-xs font-semibold text-red-500 line-through sm:text-sm">{{ $rp($p->harga_normal) }}</span>
+                <div class="mt-1.5 flex flex-wrap items-baseline gap-2.5">
+                    <span class="inline-block text-2xl font-black tracking-tight text-stone-950 sm:text-3xl" id="harga-satuan" data-harga="{{ $p->harga_diskon }}">{{ $rp($p->harga_diskon) }}</span>
+                    <span class="inline-block text-xs font-semibold text-red-600 line-through sm:text-sm">{{ $rp($p->harga_normal) }}</span>
                     <span class="inline-flex items-center rounded-full bg-emerald-600 px-3.5 py-1 text-xs font-extrabold tracking-wide text-white shadow-sm sm:text-sm">Hemat {{ $rp($p->hemat) }} / porsi</span>
                 </div>
 
@@ -63,10 +100,10 @@
                     <input type="hidden" name="produk_id" value="{{ $p->id }}">
 
                     @if ($bisaBeli)
-                        <div class="flex flex-wrap items-start justify-between gap-2">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
                             <div>
-                                <p class="text-xs font-semibold text-stone-800 sm:text-sm">Jumlah porsi</p>
-                                <p class="text-xs text-stone-500">Sisa stok: {{ $p->stok_efektif }} porsi{{ $dalamKeranjang ? " · {$dalamKeranjang} sudah di keranjang" : '' }}</p>
+                                <p class="text-xs font-bold text-stone-900 sm:text-sm">Jumlah porsi</p>
+                                <p class="text-xs text-stone-500">Sisa stok: {{ $stokEfektif }} porsi{{ $dalamKeranjang ? " · {$dalamKeranjang} sudah di keranjang" : '' }}</p>
                             </div>
                             <div class="flex flex-col items-end">
                                 <div class="flex items-center gap-1 rounded-full border border-stone-200 bg-[#FAF8F5] p-0.5">
@@ -84,13 +121,13 @@
                             <button type="submit" class="min-h-10 flex-1 rounded-full border border-orange-600 bg-white px-4 py-2 text-sm font-bold text-orange-700 transition hover:bg-orange-50">Tambah ke Keranjang</button>
                         </div>
                     @else
-                        <div class="rounded-2xl bg-stone-100 px-4 py-2.5 text-center text-xs text-stone-600 sm:text-sm">
+                        <div class="rounded-2xl bg-stone-100 px-4 py-2.5 text-center text-xs font-semibold text-stone-700 sm:text-sm">
                             @if (! $p->toko->buka)
                                 {{ $p->toko->nama }} sedang tutup, paket belum bisa dipesan.
-                            @elseif ($p->stok_efektif < 1)
+                            @elseif ($stokEfektif < 1)
                                 Paket ini sudah habis atau batas ambilnya telah lewat 🎉
                             @else
-                                Semua sisa stok ({{ $p->stok_efektif }} porsi) sudah ada di keranjang Anda.
+                                Semua sisa stok ({{ $stokEfektif }} porsi) sudah ada di keranjang Anda.
                             @endif
                         </div>
                     @endif
@@ -127,6 +164,56 @@
                 </dl>
 
                 <p class="mt-2 rounded-2xl bg-emerald-50 px-3 py-1.5 text-xs text-emerald-800">🌱 Ambil sendiri di toko dan tunjukkan kode tiket kepada kasir. Tidak ada pengiriman.</p>
+            </section>
+
+            {{-- ====== RATING & ULASAN PEMBELI UNTUK MAKANAN INI ====== --}}
+            <section class="w-full rounded-3xl border border-stone-200 bg-white p-4 shadow-sm">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-3">
+                    <div>
+                        <h2 class="text-sm font-extrabold text-stone-900 sm:text-base">Rating &amp; Ulasan Makanan Ini</h2>
+                        <p class="text-xs text-stone-500">Penilaian pelanggan yang sudah menyelesaikan pesanan {{ $p->nama }}.</p>
+                    </div>
+
+                    @if (!is_null($ratingProduk) && is_numeric($ratingProduk) && (float) $ratingProduk > 0)
+                        <div class="inline-flex items-center gap-1.5 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-1.5">
+                            <span class="text-base text-amber-500" aria-hidden="true">★</span>
+                            <span class="text-sm font-black text-stone-900">{{ number_format((float) $ratingProduk, 1, ',', '.') }}</span>
+                            <span class="text-xs text-stone-500">/ 5 · {{ $jmlUlasanProduk }} ulasan</span>
+                        </div>
+                    @endif
+                </div>
+
+                @if ($daftarUlasanProduk->isEmpty())
+                    <div class="mt-3 rounded-2xl bg-[#FAF8F5] px-4 py-4 text-center text-xs text-stone-500">
+                        Belum ada ulasan pembeli untuk makanan ini. Jadilah yang pertama memberi rating setelah pesanan selesai!
+                    </div>
+                @else
+                    <div class="mt-3 space-y-2.5">
+                        @foreach ($daftarUlasanProduk as $u)
+                            <article class="rounded-2xl border border-stone-100 bg-[#FAF8F5]/80 p-3">
+                                <div class="flex items-start justify-between gap-2">
+                                    <div class="flex items-center gap-2.5">
+                                        <span class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-orange-100 text-xs font-extrabold text-orange-700">
+                                            {{ $u->inisial }}
+                                        </span>
+                                        <div>
+                                            <p class="text-xs font-bold text-stone-900">{{ $u->nama }}</p>
+                                            <p class="text-[11px] text-stone-400">Membeli {{ $u->qty }} porsi · {{ $u->tanggal_teks }}</p>
+                                        </div>
+                                    </div>
+                                    <span class="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-extrabold text-amber-950">
+                                        <span class="text-amber-600" aria-hidden="true">★</span>
+                                        <span>{{ $u->rating }}/5</span>
+                                    </span>
+                                </div>
+
+                                @if (!empty($u->comment))
+                                    <p class="mt-2 text-xs leading-relaxed text-stone-700">“{{ $u->comment }}”</p>
+                                @endif
+                            </article>
+                        @endforeach
+                    </div>
+                @endif
             </section>
         </div>
     </div>

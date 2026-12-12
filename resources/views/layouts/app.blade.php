@@ -6,6 +6,9 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('title', 'BungkusIn') — Selamatkan Makanan Surplus</title>
 
+    <link rel="icon" type="image/svg+xml" href="{{ asset('favicon.svg') }}?v={{ file_exists(public_path('favicon.svg')) ? filemtime(public_path('favicon.svg')) : time() }}">
+    <link rel="shortcut icon" href="{{ asset('favicon.svg') }}?v={{ file_exists(public_path('favicon.svg')) ? filemtime(public_path('favicon.svg')) : time() }}">
+
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@400;500;700;900&display=swap" rel="stylesheet">
@@ -496,6 +499,46 @@
             })();
         </script>
     @endauth
+
+    <script>
+        (function () {
+            const SCROLL_KEY = 'bungkusin_keranjang_scroll_y';
+
+            if ('scrollRestoration' in history) {
+                history.scrollRestoration = 'manual';
+            }
+
+            const savedPos = sessionStorage.getItem(SCROLL_KEY);
+            if (savedPos !== null) {
+                sessionStorage.removeItem(SCROLL_KEY);
+                const targetY = parseInt(savedPos, 10);
+                if (!Number.isNaN(targetY) && targetY > 0) {
+                    const restoreScroll = () => {
+                        window.scrollTo({ top: targetY, left: 0, behavior: 'instant' });
+                    };
+                    requestAnimationFrame(() => {
+                        restoreScroll();
+                        setTimeout(restoreScroll, 60);
+                        setTimeout(restoreScroll, 200);
+                    });
+                }
+            }
+
+            document.addEventListener('submit', function (e) {
+                const form = e.target;
+                if (!(form instanceof HTMLFormElement)) return;
+
+                const action = form.getAttribute('action') || '';
+                const isTambahKeranjang = action.includes('/keranjang/tambah') || form.dataset.preserveScroll === 'true';
+                const beliLangsung = form.querySelector('input[name="langsung"][value="1"]');
+
+                if (isTambahKeranjang && !beliLangsung) {
+                    const currentY = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || 0;
+                    sessionStorage.setItem(SCROLL_KEY, String(currentY));
+                }
+            }, true);
+        })();
+    </script>
 
     @stack('scripts')
 </body>

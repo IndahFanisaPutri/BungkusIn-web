@@ -63,7 +63,11 @@
             </thead>
             <tbody>
                 @forelse ($daftar as $t)
-                    @php $terlewat = $t->status_pesanan === 'siap_diambil' && $t->batas_ambil->isPast(); @endphp
+                    @php
+                        $terlewat = $t->status_pesanan === 'siap_diambil' && $t->batas_ambil->isPast();
+                        $badgeBayar = $toneBayar[$t->status_bayar] ?? 'stone';
+                        $badgePesanan = $pesanan[$t->status_pesanan] ?? ['Menunggu Pembayaran', 'amber'];
+                    @endphp
                     <tr class="border-t border-stone-100 align-middle">
                         <td class="px-5 py-3.5">
                             <p class="font-bold text-stone-900">{{ $t->id }}</p>
@@ -74,7 +78,7 @@
                         <td class="px-5 py-3.5 font-bold text-stone-900">{{ $rp($t->total) }}</td>
                         <td class="px-5 py-3.5">
                             <div class="flex flex-col items-start gap-1">
-                                <x-badge :tone="$toneBayar[$t->status_bayar]">{{ ucfirst($t->status_bayar) }}</x-badge>
+                                <x-badge :tone="$badgeBayar">{{ ucfirst($t->status_bayar) }}</x-badge>
                                 <span class="text-xs text-stone-500">{{ $t->metode }} · <span class="font-mono">{{ $t->midtrans_id }}</span></span>
                             </div>
                         </td>
@@ -89,7 +93,7 @@
                             <p class="{{ $terlewat ? 'font-medium text-red-600' : 'text-stone-600' }}">{{ $t->batas_ambil->translatedFormat('d M, H:i') }}</p>
                             @if ($terlewat) <p class="text-xs text-red-500">Terlewat</p> @endif
                         </td>
-                        <td class="px-5 py-3.5"><x-badge :tone="$pesanan[$t->status_pesanan][1]">{{ $pesanan[$t->status_pesanan][0] }}</x-badge></td>
+                        <td class="px-5 py-3.5"><x-badge :tone="$badgePesanan[1]">{{ $badgePesanan[0] }}</x-badge></td>
                     </tr>
                 @empty
                     <tr>

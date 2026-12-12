@@ -292,8 +292,13 @@ class DashboardController extends RoutingController
         return view('admin.mitra', compact('daftar', 'tab', 'cari', 'hitung'));
     }
 
-    public function katalog(): ViewContract
+    public function katalog(Request $request): ViewContract
     {
+        $kategoriDipilih = trim((string) $request->query('kategori', ''));
+        if (! array_key_exists($kategoriDipilih, Product::CATEGORIES)) {
+            $kategoriDipilih = '';
+        }
+
         $perKategori = Product::selectRaw('category, COUNT(*) as total')->groupBy('category')->pluck('total', 'category');
 
         $kategori = collect(Product::CATEGORIES)->map(fn ($nama, $slug) => (object) [
@@ -303,7 +308,12 @@ class DashboardController extends RoutingController
             'jumlah_produk' => (int) ($perKategori[$slug] ?? 0),
         ])->values();
 
-        $produk = Product::with('store')->latest()->orderByDesc('id')->paginate(15)
+        $produk = Product::with('store')
+            ->when($kategoriDipilih !== '', fn ($q) => $q->where('category', $kategoriDipilih))
+            ->latest()
+            ->orderByDesc('id')
+            ->paginate(15)
+            ->withQueryString()
             ->through(fn (Product $p) => (object) [
                 'id'            => $p->id,
                 'nama'          => $p->name,
@@ -318,9 +328,10 @@ class DashboardController extends RoutingController
             ]);
 
         return view('admin.katalog', [
-            'kategori'    => $kategori,
-            'produk'      => $produk,
-            'perluTinjau' => Product::where('is_active', false)->count(),
+            'kategori'        => $kategori,
+            'kategoriDipilih' => $kategoriDipilih,
+            'produk'          => $produk,
+            'perluTinjau'     => Product::where('is_active', false)->count(),
         ]);
     }
 
@@ -451,18 +462,28 @@ class DashboardController extends RoutingController
                         default              => 'pending',
                     };
 
+                    $rawPesanan = strtolower((string) ($o->fulfillment_status ?? $o->status ?? 'menunggu_pembayaran'));
+                    $statusPesanan = match ($rawPesanan) {
+                        'pending', 'unpaid', 'menunggu_pembayaran' => 'menunggu_pembayaran',
+                        'ready', 'ready_for_pickup', 'siap_diambil', 'paid' => 'siap_diambil',
+                        'completed', 'picked_up', 'done', 'selesai' => 'selesai',
+                        'cancelled', 'canceled', 'dibatalkan' => 'dibatalkan',
+                        'expired', 'kedaluwarsa' => 'kedaluwarsa',
+                        default => 'menunggu_pembayaran',
+                    };
+
                     return (object) [
                         'id'             => $o->order_code ?? ('BGK-'.$o->id),
-                        'midtrans_id'    => '-',
-                        'pembeli'        => $o->customer?->name ?? 'Pembeli',
+                        'midtrans_id'    => $o->midtrans_transaction_id ?: '-',
+                        'pembeli'        => $o->customer_name ?: ($o->customer?->name ?? 'Pembeli'),
                         'toko'           => $o->store?->name ?? 'Toko Mitra',
                         'total'          => (int) ($o->total_amount ?? 0),
-                        'metode'         => 'Midtrans',
+                        'metode'         => $o->payment_method ?: 'Midtrans',
                         'status_bayar'   => $statusBayar,
                         'tiket'          => $o->order_code ?? null,
-                        'batas_ambil'    => $o->created_at->copy()->addHours(2),
-                        'status_pesanan' => $o->fulfillment_status ?? 'pending',
-                        'dibuat'         => $o->created_at,
+                        'batas_ambil'    => ($o->created_at ?? now())->copy()->addHours(2),
+                        'status_pesanan' => $statusPesanan,
+                        'dibuat'         => $o->created_at ?? now(),
                     ];
                 });
         }

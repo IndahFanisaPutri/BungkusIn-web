@@ -8,6 +8,7 @@
             'disetujui'     => ['Tayang', 'emerald'],
             'dinonaktifkan' => ['Dinonaktifkan', 'red'],
         ];
+        $kategoriAktif = $kategoriDipilih ?? '';
     @endphp
 
     {{-- ====== KATEGORI (tetap, didefinisikan di Product::CATEGORIES) ====== --}}
@@ -40,6 +41,33 @@
             @if ($perluTinjau > 0)
                 <x-badge tone="amber">{{ $perluTinjau }} produk dinonaktifkan</x-badge>
             @endif
+        </div>
+
+        {{-- Filter Kategori Makanan --}}
+        <div class="flex flex-wrap items-center gap-2 border-b border-stone-100 bg-[#FAF8F5]/60 px-6 py-3.5">
+            <span class="mr-1 text-xs font-bold uppercase tracking-wider text-stone-500">Filter Kategori:</span>
+
+            <a href="{{ route('admin.katalog.index') }}"
+               @if ($kategoriAktif === '') aria-current="page" @endif
+               class="rounded-2xl border px-3.5 py-1.5 text-xs font-bold transition
+                      {{ $kategoriAktif === ''
+                         ? 'border-orange-600 bg-orange-600 text-white shadow-2xs'
+                         : 'border-stone-200 bg-white text-stone-600 hover:border-orange-300 hover:text-orange-600' }}">
+                Semua Kategori
+            </a>
+
+            @foreach ($kategori as $k)
+                @php $isSelected = $kategoriAktif === $k->slug; @endphp
+                <a href="{{ route('admin.katalog.index', ['kategori' => $k->slug]) }}"
+                   @if ($isSelected) aria-current="page" @endif
+                   class="inline-flex items-center gap-1.5 rounded-2xl border px-3.5 py-1.5 text-xs font-bold transition
+                          {{ $isSelected
+                             ? 'border-orange-600 bg-orange-600 text-white shadow-2xs'
+                             : 'border-stone-200 bg-white text-stone-600 hover:border-orange-300 hover:text-orange-600' }}">
+                    <span aria-hidden="true">{{ $k->ikon }}</span>
+                    <span>{{ $k->nama }}</span>
+                </a>
+            @endforeach
         </div>
 
         <div class="overflow-x-auto">
@@ -88,7 +116,9 @@
                         <tr>
                             <td colspan="9" class="px-6 py-14 text-center">
                                 <p class="text-3xl" aria-hidden="true">🥐</p>
-                                <p class="mt-2 font-medium text-stone-800">Belum ada produk surplus dari mitra</p>
+                                <p class="mt-2 font-medium text-stone-800">
+                                    {{ $kategoriAktif !== '' ? 'Belum ada produk surplus pada kategori ini' : 'Belum ada produk surplus dari mitra' }}
+                                </p>
                             </td>
                         </tr>
                     @endforelse
@@ -99,4 +129,3 @@
         <div class="border-t border-stone-100 px-6 py-4">{{ $produk->links() }}</div>
     </section>
 @endsection
-

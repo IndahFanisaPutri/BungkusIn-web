@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Order;
 use App\Models\Product;
 use App\Models\Store;
+use App\Services\MidtransService;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Contracts\View\View as ViewContract;
@@ -18,12 +20,12 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Throwable;
 
 /**
  * Halaman publik & customer BungkusIn.
  *
- * SUMBER DATA: tabel `products` dan `stores` (Eloquent) lewat Product::listed().
- * Keranjang, voucher, favorit, profil, dan tiket pick-up dikelola bersama session & DB.
+ * SUMBER DATA: tabel `products`, `stores`, `orders`, dan `store_reviews` (Eloquent / Query Builder).
  */
 class CustomerController extends Controller
 {
@@ -75,9 +77,10 @@ class CustomerController extends Controller
         [$lat, $lng, $radiusKm, $lokasiAktif, $lokasiLabel] = $this->ekstrakLokasi($request);
         $maksRadiusRekomendasi = min(5.0, $radiusKm);
 
-        $unggulanQuery = Product::listed()->with('store');
+        $semuaProdukTerdaftar = $this->produkTersediaSaatIni();
+
         if ($lokasiAktif) {
-            $unggulan = $unggulanQuery->get()
+            $terurutJarak = $semuaProdukTerdaftar
                 ->map(function (Product $p) use ($lat, $lng) {
                     $jarak = $p->store?->distanceTo($lat, $lng);
 
@@ -96,34 +99,43 @@ class CustomerController extends Controller
 
                     return $a['jarak'] <=> $b['jarak'];
                 })
-                ->take(8)
+                ->values();
+
+            $unggulan = $terurutJarak->take(8)->pluck('item')->values();
+
+            $rekomendasiTerdekat = $terurutJarak
+                ->filter(fn ($row) => $row['jarak'] !== null && $row['jarak'] <= $maksRadiusRekomendasi)
                 ->pluck('item')
+                ->take(4)
                 ->values();
         } else {
-            $unggulan = $unggulanQuery
-                ->orderBy('pickup_deadline')
-                ->orderByDesc('id')
+            $unggulan = $semuaProdukTerdaftar
+                ->sortBy(fn (Product $p) => $p->effectivePickupDeadline()?->timestamp ?? PHP_INT_MAX)
                 ->take(8)
-                ->get()
-                ->map(fn (Product $p) => $this->tampil($p));
+                ->map(fn (Product $p) => $this->tampil($p))
+                ->values();
+
+            $rekomendasiTerdekat = collect();
         }
 
-        $paketGratis = Product::listed()->with('store')
-            ->where('discount_percentage', 100)
-            ->orderBy('pickup_deadline')
+        $paketGratis = $semuaProdukTerdaftar
+            ->filter(fn (Product $p) => (int) $p->discount_percentage === 100)
+            ->sortBy(fn (Product $p) => $p->effectivePickupDeadline()?->timestamp ?? PHP_INT_MAX)
             ->take(4)
-            ->get()
             ->map(function (Product $p) use ($lat, $lng, $lokasiAktif) {
                 $jarak = $lokasiAktif ? $p->store?->distanceTo($lat, $lng) : null;
 
                 return $this->tampil($p, $jarak);
-            });
+            })
+            ->values();
+
+        $jumlahPaketAktifPerToko = $semuaProdukTerdaftar->groupBy('store_id')->map->count();
 
         $tokoBukaCollection = Store::approved()
             ->where('is_open', true)
-            ->withCount(['products as paket_aktif_count' => fn ($q) => $q->listed()])
             ->get()
-            ->map(function (Store $s) use ($lat, $lng, $lokasiAktif) {
+            ->filter(fn (Store $s) => $this->tokoMasihBukaUntukOrder($s))
+            ->map(function (Store $s) use ($lat, $lng, $lokasiAktif, $jumlahPaketAktifPerToko) {
                 $jarak = $lokasiAktif ? $s->distanceTo($lat, $lng) : null;
 
                 return (object) [
@@ -131,7 +143,7 @@ class CustomerController extends Controller
                     'nama'       => $s->name,
                     'alamat'     => $s->address,
                     'foto'       => $s->photo_url,
-                    'paket'      => (int) $s->paket_aktif_count,
+                    'paket'      => (int) ($jumlahPaketAktifPerToko[$s->id] ?? 0),
                     'jarak_km'   => $jarak,
                     'jarak_teks' => $jarak !== null ? number_format($jarak, 1, ',', '.').' km' : null,
                 ];
@@ -161,10 +173,6 @@ class CustomerController extends Controller
                 ->values();
         }
 
-        $rekomendasiTerdekat = $lokasiAktif
-            ? $unggulan->filter(fn ($item) => $item->jarak_km !== null && $item->jarak_km <= $maksRadiusRekomendasi)->take(4)->values()
-            : collect();
-
         return view('home', [
             'kategori'            => $this->kategoriDenganJumlah(),
             'unggulan'            => $unggulan,
@@ -190,16 +198,23 @@ class CustomerController extends Controller
             ? (string) $request->query('kategori')
             : '';
 
-        $menus = Product::listed()
-            ->with('store')
-            ->where('store_id', $store->id)
-            ->when($kategori !== '', fn ($q) => $q->where('category', $kategori))
-            ->orderBy('pickup_deadline')
-            ->orderByDesc('id')
-            ->get()
-            ->map(fn (Product $p) => $this->tampil($p, $jarak));
+        $menus = $this->produkTersediaSaatIni()
+            ->filter(function (Product $p) use ($store, $kategori) {
+                if ((int) $p->store_id !== (int) $store->id) {
+                    return false;
+                }
+                if ($kategori !== '' && $p->category !== $kategori) {
+                    return false;
+                }
+
+                return true;
+            })
+            ->sortBy(fn (Product $p) => $p->effectivePickupDeadline()?->timestamp ?? PHP_INT_MAX)
+            ->map(fn (Product $p) => $this->tampil($p, $jarak))
+            ->values();
 
         $ratingInfo = $this->hitungRatingToko($store->id);
+        $daftarUlasan = $this->ambilUlasanToko($store->id);
 
         $deskripsiRaw = $store->description
             ?? ($store->deskripsi
@@ -247,6 +262,8 @@ class CustomerController extends Controller
             $googleMapsUrl = 'https://www.google.com/maps/search/?api=1&query='.urlencode($queryAlamat !== '' ? $queryAlamat : 'Lokasi Toko');
         }
 
+        $tokoBukaEfektif = (bool) $store->is_open && $this->tokoMasihBukaUntukOrder($store);
+
         $tokoDetail = (object) [
             'id'              => $store->id,
             'nama'            => $store->name,
@@ -259,7 +276,7 @@ class CustomerController extends Controller
             'deskripsi'       => $deskripsiBersih !== '' ? $deskripsiBersih : null,
             'keterangan'      => $keterangan,
             'foto'            => $store->photo_url,
-            'buka'            => (bool) $store->is_open,
+            'buka'            => $tokoBukaEfektif,
             'rating'          => $ratingInfo->rata,
             'jml_ulasan'      => $ratingInfo->jumlah,
             'total_menu'      => $menus->count(),
@@ -268,11 +285,10 @@ class CustomerController extends Controller
             'jarak_teks'      => $jarak !== null ? number_format($jarak, 1, ',', '.').' km' : null,
         ];
 
-        $kategoriAktifToko = Product::listed()
-            ->where('store_id', $store->id)
-            ->select('category', DB::raw('count(*) as total'))
+        $kategoriAktifToko = $this->produkTersediaSaatIni()
+            ->filter(fn (Product $p) => (int) $p->store_id === (int) $store->id)
             ->groupBy('category')
-            ->pluck('total', 'category');
+            ->map->count();
 
         return view('customer.toko-detail', [
             'toko'            => $tokoDetail,
@@ -281,7 +297,176 @@ class CustomerController extends Controller
             'kategoriMenu'    => collect(Product::CATEGORIES)->filter(fn ($nama, $slug) => ($kategoriAktifToko[$slug] ?? 0) > 0),
             'favorit'         => in_array($store->id, session('favorit', []), true),
             'lokasiLabel'     => $lokasiLabel,
+            'ulasanList'      => $daftarUlasan,
         ]);
+    }
+
+    public function tokoRatingStore(Request $request, Store $store): RedirectResponse
+    {
+        abort_unless($store->verification_status === 'approved', 404);
+
+        $this->sinkronkanStatusDariOrder($request);
+
+        $data = $request->validate([
+            'ticket_code'              => ['required', 'string', 'max:64'],
+            'order_id'                 => ['nullable', 'string', 'max:64'],
+            'rating'                   => ['required', 'integer', 'between:1,5'],
+            'comment'                  => ['nullable', 'string', 'max:500'],
+            'item_ratings'             => ['nullable', 'array'],
+            'item_ratings.*.produk_id' => ['nullable', 'integer'],
+            'item_ratings.*.nama'      => ['nullable', 'string', 'max:120'],
+            'item_ratings.*.rating'    => ['nullable', 'integer', 'between:1,5'],
+        ], [
+            'ticket_code.required' => 'Kode transaksi/tiket wajib disertakan.',
+            'rating.required'      => 'Pilih jumlah bintang (1 sampai 5) terlebih dahulu.',
+            'rating.integer'       => 'Nilai rating harus berupa angka.',
+            'rating.between'       => 'Rating harus antara 1 sampai 5 bintang.',
+            'comment.max'          => 'Komentar ulasan maksimal 500 karakter.',
+        ]);
+
+        $ticketCode = Str::upper(trim((string) $data['ticket_code']));
+        $orderIdInput = trim((string) ($data['order_id'] ?? ''));
+
+        $tiketSelesaiCocok = collect($this->kumpulkanSemuaTiket($request))
+            ->map(function ($t) {
+                $obj = $this->normalisasiObjekTiket($t);
+                $obj->toko_id = $this->selesaikanTokoIdDariNama((int) ($obj->toko_id ?? 0), (string) ($obj->toko ?? ''));
+
+                return $obj;
+            })
+            ->first(function ($t) use ($store, $ticketCode, $orderIdInput) {
+                $cocok = (int) ($t->toko_id ?? 0) === (int) $store->id
+                    && Str::upper(trim((string) ($t->kode ?? ''))) === $ticketCode
+                    && strtolower(trim((string) ($t->status ?? ''))) === 'selesai';
+
+                if (! $cocok) {
+                    return false;
+                }
+
+                if ($orderIdInput !== '') {
+                    return trim((string) ($t->order_id ?? '')) === $orderIdInput;
+                }
+
+                return true;
+            });
+
+        if (! $tiketSelesaiCocok) {
+            return redirect()
+                ->route('profil.index')
+                ->with('error', 'Rating hanya dapat diberikan untuk pesanan yang sudah berstatus Selesai.');
+        }
+
+        $ratingNilai = (int) $data['rating'];
+        $komentarBersih = trim((string) ($data['comment'] ?? ''));
+        $user = $request->user();
+        $sessionProfil = session('profil_pelanggan', []);
+        $namaPengulas = trim((string) ($sessionProfil['nama'] ?? ($user->name ?? 'Pelanggan BungkusIn')));
+        if ($namaPengulas === '') {
+            $namaPengulas = 'Pelanggan BungkusIn';
+        }
+
+        $orderCode = (string) ($tiketSelesaiCocok->order_id ?? '');
+        $orderModel = $orderCode !== '' ? Order::where('order_id', $orderCode)->first() : null;
+
+        $inputItemRatings = collect($data['item_ratings'] ?? []);
+        $purchasedItems = collect($tiketSelesaiCocok->items ?? [])->map(function ($it) use ($inputItemRatings, $ratingNilai) {
+            $arr = is_array($it) ? $it : (array) $it;
+            $namaItem = trim((string) ($arr['nama'] ?? 'Paket'));
+            $produkIdItem = (int) ($arr['produk_id'] ?? 0);
+
+            $cocokInput = $inputItemRatings->first(function ($ir) use ($produkIdItem, $namaItem) {
+                $irArr = is_array($ir) ? $ir : (array) $ir;
+                $samaProduk = $produkIdItem > 0 && (int) ($irArr['produk_id'] ?? 0) === $produkIdItem;
+                $samaNama = Str::lower(trim((string) ($irArr['nama'] ?? ''))) === Str::lower($namaItem);
+
+                return $samaProduk || $samaNama;
+            });
+
+            $ratingItem = $cocokInput !== null
+                ? max(1, min(5, (int) (is_array($cocokInput) ? ($cocokInput['rating'] ?? $ratingNilai) : ($cocokInput->rating ?? $ratingNilai))))
+                : $ratingNilai;
+
+            return [
+                'produk_id' => $produkIdItem,
+                'nama'      => $namaItem,
+                'qty'       => max(1, (int) ($arr['qty'] ?? 1)),
+                'rating'    => $ratingItem,
+            ];
+        })->values()->all();
+
+        $tabelTarget = $this->tabelRatingTersedia();
+        if ($tabelTarget !== null) {
+            $kolomRating = Schema::hasColumn($tabelTarget, 'rating') ? 'rating' : 'stars';
+            $hasUserId = Schema::hasColumn($tabelTarget, 'user_id');
+            $hasTicketCode = Schema::hasColumn($tabelTarget, 'ticket_code');
+            $hasOrderId = Schema::hasColumn($tabelTarget, 'order_id');
+            $hasOrderCode = Schema::hasColumn($tabelTarget, 'order_code');
+            $hasPurchasedItems = Schema::hasColumn($tabelTarget, 'purchased_items');
+            $hasItemRatings = Schema::hasColumn($tabelTarget, 'item_ratings');
+            $hasComment = Schema::hasColumn($tabelTarget, 'comment');
+            $hasReviewerName = Schema::hasColumn($tabelTarget, 'reviewer_name');
+            $hasCreatedAt = Schema::hasColumn($tabelTarget, 'created_at');
+            $hasUpdatedAt = Schema::hasColumn($tabelTarget, 'updated_at');
+
+            $nilaiBaris = [
+                $kolomRating => $ratingNilai,
+            ];
+
+            if ($hasTicketCode) {
+                $nilaiBaris['ticket_code'] = $ticketCode;
+            }
+            if ($hasOrderId && $orderModel) {
+                $nilaiBaris['order_id'] = (int) $orderModel->id;
+            }
+            if ($hasOrderCode && $orderCode !== '') {
+                $nilaiBaris['order_code'] = $orderCode;
+            }
+            if ($hasPurchasedItems) {
+                $nilaiBaris['purchased_items'] = json_encode($purchasedItems);
+            }
+            if ($hasItemRatings) {
+                $nilaiBaris['item_ratings'] = json_encode($purchasedItems);
+            }
+            if ($hasComment) {
+                $nilaiBaris['comment'] = $komentarBersih !== '' ? $komentarBersih : null;
+            }
+            if ($hasReviewerName) {
+                $nilaiBaris['reviewer_name'] = $namaPengulas;
+            }
+            if ($hasUpdatedAt) {
+                $nilaiBaris['updated_at'] = Product::currentTime();
+            }
+
+            $queryCek = DB::table($tabelTarget)->where('store_id', $store->id);
+            if ($user && $hasUserId) {
+                $queryCek->where('user_id', $user->id);
+            }
+            if ($hasTicketCode) {
+                $queryCek->where('ticket_code', $ticketCode);
+            }
+            if ($hasOrderCode && $orderCode !== '') {
+                $queryCek->where('order_code', $orderCode);
+            }
+
+            $existingRow = $queryCek->first();
+
+            if ($existingRow) {
+                DB::table($tabelTarget)->where('id', $existingRow->id)->update($nilaiBaris);
+            } else {
+                if ($hasCreatedAt) {
+                    $nilaiBaris['created_at'] = Product::currentTime();
+                }
+                $nilaiBaris['store_id'] = $store->id;
+                if ($user && $hasUserId) {
+                    $nilaiBaris['user_id'] = $user->id;
+                }
+                DB::table($tabelTarget)->insert($nilaiBaris);
+            }
+        }
+
+        return redirect()
+            ->route('profil.index')
+            ->with('success', "Terima kasih! Rating {$ratingNilai} bintang untuk {$store->name} dan item makanan (pesanan {$ticketCode}) berhasil disimpan.");
     }
 
     public function katalog(Request $request): ViewContract
@@ -296,21 +481,41 @@ class CustomerController extends Controller
         $urut     = in_array($request->query('urut'), ['terbaru', 'termurah', 'diskon', 'berakhir', 'terdekat'], true)
             ? (string) $request->query('urut')
             : ($lokasiAktif ? 'terdekat' : 'terbaru');
-        $like     = '%'.addcslashes($q, '%_\\').'%';
+        $qLower   = Str::lower($q);
 
-        $query = Product::listed()->with('store')
-            ->when($q !== '', fn ($w) => $w->where(function ($w) use ($like) {
-                $w->where('name', 'like', $like)
-                  ->orWhereHas('store', fn ($s) => $s->where('name', 'like', $like));
-            }))
-            ->when($kategori !== '', fn ($w) => $w->where('category', $kategori))
-            ->when($tokoId > 0, fn ($w) => $w->where('store_id', $tokoId))
-            ->when($diskon > 0, fn ($w) => $w->where('discount_percentage', '>=', $diskon))
-            ->when($waktu === 'sore', fn ($w) => $w->whereTime('pickup_deadline', '<', '18:00:00'))
-            ->when($waktu === 'malam', fn ($w) => $w->whereTime('pickup_deadline', '>=', '18:00:00'));
+        $tersedia = $this->produkTersediaSaatIni()->filter(function (Product $p) use ($qLower, $kategori, $tokoId, $diskon, $waktu) {
+            if ($qLower !== '') {
+                $cocokNama = Str::contains(Str::lower((string) $p->name), $qLower);
+                $cocokToko = Str::contains(Str::lower((string) ($p->store?->name ?? '')), $qLower);
+                if (! $cocokNama && ! $cocokToko) {
+                    return false;
+                }
+            }
+            if ($kategori !== '' && $p->category !== $kategori) {
+                return false;
+            }
+            if ($tokoId > 0 && (int) $p->store_id !== $tokoId) {
+                return false;
+            }
+            if ($diskon > 0 && (int) $p->discount_percentage < $diskon) {
+                return false;
+            }
+            if ($waktu !== '') {
+                $deadline = $p->effectivePickupDeadline();
+                $jam = $deadline ? (int) $deadline->format('H') : 0;
+                if ($waktu === 'sore' && $jam >= 18) {
+                    return false;
+                }
+                if ($waktu === 'malam' && $jam < 18) {
+                    return false;
+                }
+            }
+
+            return true;
+        })->values();
 
         if ($urut === 'terdekat' && $lokasiAktif) {
-            $semuaCocok = $query->get()->map(function (Product $p) use ($lat, $lng) {
+            $semuaCocok = $tersedia->map(function (Product $p) use ($lat, $lng) {
                 $jarak = $p->store?->distanceTo($lat, $lng);
 
                 return ['item' => $this->tampil($p, $jarak), 'jarak' => $jarak];
@@ -333,30 +538,28 @@ class CustomerController extends Controller
                 })
                 ->pluck('item')
                 ->values();
-
-            $perPage = 12;
-            $currentPage = \Illuminate\Pagination\LengthAwarePaginator::resolveCurrentPage();
-            $produk = new \Illuminate\Pagination\LengthAwarePaginator(
-                $terurut->slice(($currentPage - 1) * $perPage, $perPage)->values(),
-                $terurut->count(),
-                $perPage,
-                $currentPage,
-                ['path' => $request->url(), 'query' => $request->query()]
-            );
         } else {
-            match ($urut) {
-                'termurah' => $query->orderBy('surplus_price'),
-                'diskon'   => $query->orderByDesc('discount_percentage'),
-                'berakhir' => $query->orderBy('pickup_deadline'),
-                default    => $query->latest()->orderByDesc('id'),
-            };
-
-            $produk = $query->paginate(12)->withQueryString()->through(function (Product $p) use ($lat, $lng, $lokasiAktif) {
+            $terurut = (match ($urut) {
+                'termurah' => $tersedia->sortBy(fn (Product $p) => (int) $p->surplus_price),
+                'diskon'   => $tersedia->sortByDesc(fn (Product $p) => (int) $p->discount_percentage),
+                'berakhir' => $tersedia->sortBy(fn (Product $p) => $p->effectivePickupDeadline()?->timestamp ?? PHP_INT_MAX),
+                default    => $tersedia->sortByDesc(fn (Product $p) => (int) $p->id),
+            })->map(function (Product $p) use ($lat, $lng, $lokasiAktif) {
                 $jarak = $lokasiAktif ? $p->store?->distanceTo($lat, $lng) : null;
 
                 return $this->tampil($p, $jarak);
-            });
+            })->values();
         }
+
+        $perPage = 12;
+        $currentPage = \Illuminate\Pagination\LengthAwarePaginator::resolveCurrentPage();
+        $produk = new \Illuminate\Pagination\LengthAwarePaginator(
+            $terurut->slice(($currentPage - 1) * $perPage, $perPage)->values(),
+            $terurut->count(),
+            $perPage,
+            $currentPage,
+            ['path' => $request->url(), 'query' => $request->query()]
+        );
 
         $toko = $tokoId > 0 ? Store::approved()->find($tokoId) : null;
 
@@ -402,18 +605,24 @@ class CustomerController extends Controller
             ->whereHas('store', fn ($s) => $s->where('verification_status', 'approved'))
             ->firstOrFail();
 
+        abort_unless($model->isAvailableForOrder(), 404);
+
         $jarakUtama = $lokasiAktif ? $model->store?->distanceTo($lat, $lng) : null;
         $p              = $this->tampil($model, $jarakUtama);
         $dalamKeranjang = (int) (session('keranjang', [])[$p->id] ?? 0);
 
-        $lainnya = Product::listed()->with('store')
-            ->where('category', $model->category)->where('id', '!=', $model->id)
-            ->latest()->take(4)->get()
+        $lainnya = $this->produkTersediaSaatIni()
+            ->filter(fn (Product $l) => $l->category === $model->category && (int) $l->id !== (int) $model->id)
+            ->sortByDesc(fn (Product $l) => (int) $l->id)
+            ->take(4)
             ->map(function (Product $l) use ($lat, $lng, $lokasiAktif) {
                 $jarak = $lokasiAktif ? $l->store?->distanceTo($lat, $lng) : null;
 
                 return $this->tampil($l, $jarak);
-            });
+            })
+            ->values();
+
+        $ulasanProduk = $this->ambilUlasanProduk($model);
 
         return view('customer.produk-detail', [
             'p'              => $p,
@@ -422,6 +631,7 @@ class CustomerController extends Controller
             'lainnya'        => $lainnya,
             'favorit'        => in_array($p->toko_id, session('favorit', []), true),
             'lokasiLabel'    => $lokasiLabel,
+            'ulasanProduk'   => $ulasanProduk,
         ]);
     }
 
@@ -439,31 +649,84 @@ class CustomerController extends Controller
 
     public function tiket(Request $request): ViewContract
     {
+        $this->sinkronkanStatusDariOrder($request);
+
+        $now = Product::currentTime();
         $tab = $request->query('tab') === 'riwayat' ? 'riwayat' : 'aktif';
-        $rawTiket = collect(session('tiket', []));
+        $rawTiket = collect($this->kumpulkanSemuaTiket($request));
 
-        $semua = $rawTiket->map(function ($t) {
-            $t = (object) $t;
-            $t->dibuat      = Carbon::createFromTimestamp((int) ($t->dibuat ?? now()->timestamp));
-            $t->batas_ambil = Carbon::createFromTimestamp((int) ($t->batas_ambil ?? now()->addHours(2)->timestamp));
-            $t->status      = $t->batas_ambil->isPast() ? 'kedaluwarsa' : ($t->status ?? 'aktif');
-            $t->items       = $this->perkayaItemsTiket($t->items ?? [], (int) ($t->toko_id ?? 0));
+        $semua = $rawTiket->map(function ($t, $idx) use ($now) {
+            $obj = $this->normalisasiObjekTiket($t);
+            $obj->toko_id = $this->selesaikanTokoIdDariNama((int) ($obj->toko_id ?? 0), (string) ($obj->toko ?? ''));
+            $obj->items = $this->perkayaItemsTiket($obj->items ?? [], (int) ($obj->toko_id ?? 0));
+            $obj->_urutan_db = (int) ($obj->order_db_id ?? 0);
+            $obj->_urutan_idx = (int) ($obj->_item_idx ?? $idx);
 
-            return $t;
+            $statusSekarang = strtolower(trim((string) ($obj->status ?? '')));
+            $sudahSelesaiAtauBatal = in_array($statusSekarang, [
+                'selesai', 'dibatalkan', 'cancel', 'canceled', 'deny', 'failure',
+            ], true);
+
+            if (! $sudahSelesaiAtauBatal && $obj->batas_ambil instanceof Carbon && $obj->batas_ambil->lte($now)) {
+                $obj->status = 'kedaluwarsa';
+            }
+
+            return $obj;
         });
 
-        $riwayat = $semua->whereIn('status', ['selesai', 'kedaluwarsa'])
-            ->sortByDesc(fn ($t) => $t->dibuat->timestamp)->values();
+        $aktif = $semua->filter(function ($t) {
+            $status = strtolower(trim((string) ($t->status ?? '')));
+
+            if (in_array($status, [
+                'selesai', 'dibatalkan', 'kedaluwarsa', 'kadaluwarsa',
+                'expired', 'expire', 'cancel', 'canceled', 'deny', 'failure',
+            ], true)) {
+                return false;
+            }
+
+            return in_array($status, ['aktif', 'lunas', 'paid', 'settlement', 'capture', 'pending', ''], true);
+        })
+            ->sort(function ($a, $b) {
+                $dbCmp = ((int) ($b->_urutan_db ?? 0)) <=> ((int) ($a->_urutan_db ?? 0));
+                if ($dbCmp !== 0) {
+                    return $dbCmp;
+                }
+
+                return ((int) ($a->_urutan_idx ?? 0)) <=> ((int) ($b->_urutan_idx ?? 0));
+            })
+            ->values();
+
+        $riwayat = $semua->filter(function ($t) use ($aktif) {
+            $kunciA = (string) ($t->kode ?? '').'|'.(string) ($t->order_id ?? '').'|'.(int) ($t->_urutan_idx ?? 0);
+
+            return ! $aktif->contains(function ($a) use ($t, $kunciA) {
+                $kunciB = (string) ($a->kode ?? '').'|'.(string) ($a->order_id ?? '').'|'.(int) ($a->_urutan_idx ?? 0);
+
+                return $kunciA === $kunciB
+                    || ((string) ($a->kode ?? '') !== '' && (string) ($a->kode ?? '') === (string) ($t->kode ?? '') && (string) ($a->order_id ?? '') === (string) ($t->order_id ?? ''));
+            });
+        })
+            ->sort(function ($a, $b) {
+                $dbCmp = ((int) ($b->_urutan_db ?? 0)) <=> ((int) ($a->_urutan_db ?? 0));
+                if ($dbCmp !== 0) {
+                    return $dbCmp;
+                }
+
+                return ((int) ($a->_urutan_idx ?? 0)) <=> ((int) ($b->_urutan_idx ?? 0));
+            })
+            ->values();
 
         return view('customer.tiket', [
             'tab'     => $tab,
-            'aktif'   => $semua->where('status', 'aktif')->sortBy(fn ($t) => $t->batas_ambil->timestamp)->values(),
+            'aktif'   => $aktif,
             'riwayat' => $riwayat,
         ]);
     }
 
     public function profil(Request $request): ViewContract
     {
+        $this->sinkronkanStatusDariOrder($request);
+
         $user = $request->user();
         $sessionProfil = session('profil_pelanggan', []);
 
@@ -478,16 +741,20 @@ class CustomerController extends Controller
             ?? ($user->avatar_url ?? ($user->foto_profil ?? ($user->photo_url ?? ($user->avatar ?? null))));
         $foto = $this->normalisasiUrlFoto($fotoRaw);
 
-        $semuaTiket = collect(session('tiket', []))->map(function ($t) {
-            $t = (object) $t;
-            $t->dibuat      = Carbon::createFromTimestamp((int) ($t->dibuat ?? now()->timestamp));
-            $t->batas_ambil = Carbon::createFromTimestamp((int) ($t->batas_ambil ?? now()->addHours(2)->timestamp));
-            $t->status      = $t->batas_ambil->isPast() ? 'kedaluwarsa' : ($t->status ?? 'aktif');
-            $t->total       = (int) ($t->total ?? 0);
-            $t->items       = $this->perkayaItemsTiket($t->items ?? [], (int) ($t->toko_id ?? 0));
+        $ulasanUserByTiket = $this->ambilUlasanPenggunaByTiket($request);
 
-            return $t;
-        })->sortByDesc(fn ($t) => $t->dibuat->timestamp)->values();
+        $semuaTiket = collect($this->kumpulkanSemuaTiket($request))->map(function ($t) use ($ulasanUserByTiket) {
+            $obj = $this->normalisasiObjekTiket($t);
+            $obj->toko_id = $this->selesaikanTokoIdDariNama((int) ($obj->toko_id ?? 0), (string) ($obj->toko ?? ''));
+            $obj->total = (int) ($obj->total ?? 0);
+            $obj->items = $this->perkayaItemsTiket($obj->items ?? [], (int) ($obj->toko_id ?? 0));
+
+            $kunciTiket = Str::upper(trim((string) ($obj->kode ?? '')));
+            $kunciOrderTiket = trim((string) ($obj->order_id ?? '')).'|'.$kunciTiket;
+            $obj->ulasan = $ulasanUserByTiket->get($kunciOrderTiket) ?? $ulasanUserByTiket->get($kunciTiket);
+
+            return $obj;
+        })->sortByDesc(fn ($t) => ((int) ($t->order_db_id ?? 0) * 1000000000) + $t->dibuat->timestamp)->values();
 
         $profilData = (object) [
             'nama'    => $nama,
@@ -500,7 +767,7 @@ class CustomerController extends Controller
 
         $statistik = (object) [
             'total_transaksi' => $semuaTiket->count(),
-            'total_belanja'   => (int) $semuaTiket->sum('total'),
+            'total_belanja'   => (int) $semuaTiket->whereIn('status', ['aktif', 'lunas', 'selesai'])->sum('total'),
             'tiket_aktif'     => (int) $semuaTiket->where('status', 'aktif')->count(),
         ];
 
@@ -597,17 +864,18 @@ class CustomerController extends Controller
         [$lat, $lng, , $lokasiAktif, $lokasiLabel] = $this->ekstrakLokasi($request);
 
         $ids   = session('favorit', []);
-        $paket = Product::listed()->select('store_id', DB::raw('count(*) as total'))->groupBy('store_id')->pluck('total', 'store_id');
+        $paket = $this->produkTersediaSaatIni()->groupBy('store_id')->map->count();
 
         $semua = Store::approved()->orderBy('name')->get()->map(function (Store $s) use ($paket, $lat, $lng, $lokasiAktif) {
             $jarak = $lokasiAktif ? $s->distanceTo($lat, $lng) : null;
+            $bukaEfektif = (bool) $s->is_open && $this->tokoMasihBukaUntukOrder($s);
 
             return (object) [
                 'id'         => $s->id,
                 'nama'       => $s->name,
                 'alamat'     => $s->address,
                 'foto'       => $s->photo_url,
-                'buka'       => $s->is_open,
+                'buka'       => $bukaEfektif,
                 'ikon'       => '🏪',
                 'paket'      => (int) ($paket[$s->id] ?? 0),
                 'jarak_km'   => $jarak,
@@ -629,7 +897,7 @@ class CustomerController extends Controller
     }
 
     /* ======================================================================
-     |  AKSI (POST)
+     |  AKSI (POST) & PEMBAYARAN MIDTRANS
      | ====================================================================*/
 
     public function simpanLokasiOtomatis(Request $request): JsonResponse
@@ -673,10 +941,10 @@ class CustomerController extends Controller
         ]);
 
         $jumlah = (int) ($data['jumlah'] ?? 1);
-        $p      = Product::listed()->find((int) $data['produk_id']);
+        $p      = Product::with('store')->find((int) $data['produk_id']);
 
-        if (! $p) {
-            return back()->with('error', 'Paket ini sudah tidak tersedia (habis, toko tutup, atau batas ambil terlewat).');
+        if (! $p || ! $p->isAvailableForOrder()) {
+            return back()->with('error', 'Paket ini sudah tidak dapat dipesan karena batas jam operasional toko telah berakhir, tidak aktif, atau stok habis.');
         }
 
         $cart = session('keranjang', []);
@@ -769,7 +1037,7 @@ class CustomerController extends Controller
         return back()->with('success', 'Voucher dilepas dari keranjang.');
     }
 
-    public function checkout(Request $request): RedirectResponse
+    public function checkout(Request $request, MidtransService $midtrans): RedirectResponse
     {
         $data = $request->validate([
             'metode'       => ['required', Rule::in(array_keys(self::METODE))],
@@ -801,33 +1069,65 @@ class CustomerController extends Controller
 
         if ($items->contains(fn ($i) => ! ($i->tersedia ?? true))) {
             return redirect()->route('keranjang.index')
-                ->with('error', 'Ada produk di keranjang yang sudah tidak tersedia. Hapus terlebih dahulu sebelum melanjutkan pembayaran.');
+                ->with('error', 'Ada produk di keranjang yang sudah melewati jam operasional toko atau tidak tersedia. Hapus terlebih dahulu sebelum melanjutkan pembayaran.');
         }
 
         $ringkas = $this->ringkasan($items);
-        $metode  = self::METODE[$data['metode']]['nama'];
-        $orderId = 'MT-'.now()->format('ymd').'-'.Str::upper(Str::random(5));
+        $metodeKode = $data['metode'];
+        $metodeLabel = self::METODE[$metodeKode]['nama'];
+        $waktuCheckout = Product::currentTime();
+        $orderId = 'MT-'.$waktuCheckout->format('ymd').'-'.Str::upper(Str::random(5));
+
+        $order = null;
 
         try {
-            $tiketBaru = DB::transaction(function () use ($items, $ringkas, $metode, $orderId) {
-                $terkunci = Product::listed()->with('store')
+            [$order, $tiketBaru, $itemDetails] = DB::transaction(function () use ($request, $items, $ringkas, $metodeKode, $metodeLabel, $orderId, $waktuCheckout) {
+                $terkunci = Product::with('store')
                     ->whereIn('id', $items->pluck('produk.id')->all())
                     ->lockForUpdate()->get()->keyBy('id');
 
                 foreach ($items as $i) {
                     $p = $terkunci->get($i->produk->id);
 
-                    if (! $p || $i->qty > $p->stock) {
-                        throw new DomainException("{$i->produk->nama} sudah tidak tersedia dalam jumlah yang Anda pilih. Mohon periksa keranjang.");
+                    if (! $p || ! $p->isAvailableForOrder($waktuCheckout) || $i->qty > $p->stock) {
+                        throw new DomainException("{$i->produk->nama} sudah melewati batas waktu jam operasional toko atau stok tidak mencukupi.");
                     }
                 }
 
-                // Kelompokkan item per toko -> 1 toko = 1 tiket + 1 QR berbeda
+                $terakhirDb = Order::query()
+                    ->orderByDesc('id')
+                    ->limit(100)
+                    ->get()
+                    ->flatMap(function ($ord) {
+                        $raw = $ord->tickets_payload;
+                        if (is_array($raw)) {
+                            $payload = $raw;
+                        } elseif (is_string($raw) && trim($raw) !== '') {
+                            $decoded = json_decode($raw, true);
+                            if (is_string($decoded)) {
+                                $decoded = json_decode($decoded, true);
+                            }
+                            $payload = is_array($decoded) ? $decoded : [];
+                        } else {
+                            $payload = [];
+                        }
+
+                        return collect($payload)->pluck('kode');
+                    })
+                    ->map(function ($kode) {
+                        if (is_string($kode) && preg_match('/^BKS-(\d+)-T\d+$/i', trim($kode), $m)) {
+                            return (int) $m[1];
+                        }
+
+                        return 0;
+                    })
+                    ->max() ?? 8841;
+
                 $grup         = $items->groupBy(fn ($i) => (int) $i->produk->toko_id);
                 $sisaPotongan = $ringkas->potongan;
                 $terakhir     = $grup->keys()->last();
                 $tiket        = [];
-                $baseNo       = (int) session('tiket_counter', 8841);
+                $baseNo       = max((int) session('tiket_counter', 8841), (int) $terakhirDb + 1, 8842);
 
                 foreach ($grup as $tokoId => $barisToko) {
                     $subtotalToko = (int) $barisToko->sum('subtotal');
@@ -845,26 +1145,19 @@ class CustomerController extends Controller
                     $no = $baseNo++;
                     $kodeTiket = 'BKS-'.$no.'-T'.$tokoId;
 
-                    $deadlineTerawal = $barisToko
-                        ->map(function ($i) use ($terkunci) {
+                    $deadlineEfektifToko = $barisToko
+                        ->map(function ($i) use ($terkunci, $waktuCheckout) {
                             $m = $terkunci->get($i->produk->id);
 
-                            return $m?->pickup_deadline instanceof Carbon ? $m->pickup_deadline : null;
+                            return $m?->effectivePickupDeadline($waktuCheckout);
                         })
                         ->filter()
                         ->sortBy(fn (Carbon $d) => $d->timestamp)
                         ->first();
 
-                    $tutupTokoCarbon = $storeModel instanceof Store
-                        ? $this->jamTutupTokoCarbon($storeModel, now())
-                        : null;
-
-                    $kandidatBatas = collect([
-                        ($deadlineTerawal && $deadlineTerawal->gt(now())) ? $deadlineTerawal : null,
-                        $tutupTokoCarbon,
-                    ])->filter()->sortBy(fn (Carbon $d) => $d->timestamp)->first();
-
-                    $batasAmbilCarbon = $kandidatBatas ?? now()->addHours(2);
+                    if (! $deadlineEfektifToko || $deadlineEfektifToko->lte($waktuCheckout)) {
+                        $deadlineEfektifToko = $waktuCheckout->copy()->addHours(2);
+                    }
 
                     $tiketItems = $barisToko->map(function ($i) use ($terkunci) {
                         $model = $terkunci->get($i->produk->id);
@@ -896,10 +1189,10 @@ class CustomerController extends Controller
                         'alamat'      => $tokoAlamat,
                         'items'       => $tiketItems,
                         'total'       => max(0, $subtotalToko - $potonganToko),
-                        'metode'      => $metode,
-                        'status'      => 'aktif',
-                        'dibuat'      => now()->timestamp,
-                        'batas_ambil' => $batasAmbilCarbon->timestamp,
+                        'metode'      => $metodeLabel,
+                        'status'      => 'pending',
+                        'dibuat'      => $waktuCheckout->timestamp,
+                        'batas_ambil' => $deadlineEfektifToko->timestamp,
                     ];
                 }
 
@@ -909,10 +1202,82 @@ class CustomerController extends Controller
                     $terkunci[$i->produk->id]->decrement('stock', $i->qty);
                 }
 
-                return $tiket;
+                $user = $request->user() ?? auth()->user();
+                $sessionProfil = session('profil_pelanggan', []);
+                $tokoIdsUnik = $grup->keys()->map(fn ($id) => (int) $id)->values();
+                $singleStoreId = $tokoIdsUnik->count() === 1 ? $tokoIdsUnik->first() : null;
+
+                $namaPelanggan = trim((string) ($user->name ?? ($sessionProfil['nama'] ?? 'Pelanggan')));
+                if ($namaPelanggan === '') {
+                    $namaPelanggan = 'Pelanggan';
+                }
+
+                $payloadOrder = [
+                    'order_id'        => $orderId,
+                    'user_id'         => $user?->id,
+                    'customer_name'   => $namaPelanggan,
+                    'customer_email'  => $user->email ?? ($sessionProfil['email'] ?? null),
+                    'customer_phone'  => $user->phone ?? ($user->whatsapp ?? ($user->no_hp ?? ($sessionProfil['telepon'] ?? null))),
+                    'payment_method'  => $metodeLabel,
+                    'midtrans_status' => 'pending',
+                    'subtotal'        => (int) $ringkas->subtotal,
+                    'discount_amount' => (int) $ringkas->potongan,
+                    'total_amount'    => (int) $ringkas->total,
+                    'status'          => 'pending',
+                    'tickets_payload' => $tiket,
+                ];
+
+                if (Schema::hasColumn('orders', 'payment_status')) {
+                    $payloadOrder['payment_status'] = 'unpaid';
+                }
+                if (Schema::hasColumn('orders', 'order_code')) {
+                    $payloadOrder['order_code'] = $orderId;
+                }
+                if (Schema::hasColumn('orders', 'customer_id')) {
+                    $payloadOrder['customer_id'] = $user?->id;
+                }
+                if (Schema::hasColumn('orders', 'store_id') && $singleStoreId !== null) {
+                    $payloadOrder['store_id'] = $singleStoreId;
+                }
+
+                $orderModel = Order::create($payloadOrder);
+
+                $details = $items->map(function ($i) {
+                    return [
+                        'id'       => (string) $i->produk->id,
+                        'price'    => (int) ($i->produk->harga_diskon ?? 0),
+                        'quantity' => (int) $i->qty,
+                        'name'     => Str::limit((string) $i->produk->nama, 50, ''),
+                    ];
+                })->values()->all();
+
+                if ((int) $ringkas->potongan > 0) {
+                    $details[] = [
+                        'id'       => 'VOUCHER',
+                        'price'    => -1 * (int) $ringkas->potongan,
+                        'quantity' => 1,
+                        'name'     => 'Potongan Voucher',
+                    ];
+                }
+
+                return [$orderModel, $tiket, $details];
             });
+
+            try {
+                $snapToken = $midtrans->buatSnapToken($order, $itemDetails, $metodeKode);
+                $order->update(['snap_token' => $snapToken]);
+            } catch (Throwable) {
+                // Pesanan tetap tersimpan di database meskipun snap token belum terbit
+            }
         } catch (DomainException $e) {
             return redirect()->route('keranjang.index')->with('error', $e->getMessage());
+        } catch (Throwable $e) {
+            foreach ($items as $i) {
+                Product::where('id', $i->produk->id)->increment('stock', $i->qty);
+            }
+
+            return redirect()->route('keranjang.index')
+                ->with('error', 'Gagal memproses pesanan: '.$e->getMessage());
         }
 
         $cartSisa = session('keranjang', []);
@@ -920,17 +1285,206 @@ class CustomerController extends Controller
             unset($cartSisa[(int) $i->produk->id]);
         }
 
+        $tiketSessionLama = collect(session('tiket', []))->keyBy(fn ($t) => ($t['order_id'] ?? '').'|'.($t['kode'] ?? ''));
+        foreach ($tiketBaru as $tb) {
+            $tb['order_db_id'] = (int) $order->id;
+            $tiketSessionLama->put(($tb['order_id'] ?? '').'|'.($tb['kode'] ?? ''), $tb);
+        }
+
+        $orderIdsSession = collect(session('order_ids', []))->push($order->order_id)->filter()->unique()->values()->all();
+
         session([
-            'tiket'     => array_merge(session('tiket', []), $tiketBaru),
-            'keranjang' => $cartSisa,
+            'tiket'         => $tiketSessionLama->values()->all(),
+            'order_ids'     => $orderIdsSession,
+            'last_order_id' => $order->order_id,
+            'keranjang'     => $cartSisa,
         ]);
 
         if (empty($cartSisa)) {
             session()->forget('voucher');
         }
 
+        return redirect()->route('pembayaran.show', $order->order_id)
+            ->with('success', 'Pesanan dibuat. Selesaikan pembayaran melalui Midtrans Snap untuk mengaktifkan tiket pick-up.');
+    }
+
+    public function pembayaran(string $orderId): ViewContract
+    {
+        $order = Order::where('order_id', $orderId)
+            ->when(Schema::hasColumn('orders', 'order_code'), fn ($q) => $q->orWhere('order_code', $orderId))
+            ->firstOrFail();
+
+        $orderIdsSession = collect(session('order_ids', []))
+            ->push($order->order_id)
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        session([
+            'order_ids'     => $orderIdsSession,
+            'last_order_id' => $order->order_id,
+        ]);
+
+        return view('customer.pembayaran', [
+            'order' => $order,
+        ]);
+    }
+
+    public function pembayaranSinkron(Request $request, string $orderId, MidtransService $midtrans): RedirectResponse|JsonResponse
+    {
+        $order = Order::where('order_id', $orderId)
+            ->when(Schema::hasColumn('orders', 'order_code'), fn ($q) => $q->orWhere('order_code', $orderId))
+            ->firstOrFail();
+
+        $orderIdsSession = collect(session('order_ids', []))
+            ->push($order->order_id)
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        session([
+            'order_ids'     => $orderIdsSession,
+            'last_order_id' => $order->order_id,
+        ]);
+
+        $statusMidtransInput = trim((string) (
+            $request->input('status_midtrans')
+            ?? $request->input('transaction_status')
+            ?? $request->query('status_midtrans')
+            ?? $request->query('transaction_status')
+            ?? ''
+        ));
+        $transactionIdInput = trim((string) (
+            $request->input('transaction_id')
+            ?? $request->query('transaction_id')
+            ?? ''
+        ));
+
+        $apiStatus = [];
+        try {
+            $apiStatus = $midtrans->cekStatusTransaksi($order->order_id);
+        } catch (Throwable) {
+            $apiStatus = [];
+        }
+
+        $txStatus = (string) ($apiStatus['transaction_status'] ?? ($statusMidtransInput !== '' ? $statusMidtransInput : ($order->midtrans_status ?? 'pending')));
+        $fraudStatus = $apiStatus['fraud_status'] ?? null;
+
+        if (in_array(strtolower($txStatus), ['', 'pending'], true)
+            && in_array(strtolower($statusMidtransInput), ['settlement', 'capture', 'success', 'lunas', 'aktif', 'paid'], true)) {
+            $txStatus = $statusMidtransInput;
+        }
+
+        $statusBaru = $midtrans->pemetaanStatus($txStatus, $fraudStatus);
+        if ($order->status === 'selesai') {
+            $statusBaru = 'selesai';
+        }
+
+        $txIdFinal = $apiStatus['transaction_id']
+            ?? ($transactionIdInput !== '' ? $transactionIdInput : $order->midtrans_transaction_id);
+
+        $this->terapkanStatusOrder($order, $statusBaru, $txStatus, $txIdFinal, $request);
+
+        $orderSegar = $order->fresh();
+
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json([
+                'ok'       => true,
+                'status'   => $orderSegar->status,
+                'redirect' => route('tiket.index'),
+            ]);
+        }
+
         return redirect()->route('tiket.index')
-            ->with('success', "Pembayaran {$metode} berhasil (simulasi Midtrans). ".count($tiketBaru).' tiket QR per toko sudah dibuat — tunjukkan kodenya ke kasir toko.');
+            ->with('success', 'Status pesanan diperbarui menjadi: '.strtoupper($orderSegar->status).'.');
+    }
+
+    public function tiketSelesai(Request $request, string $kode): RedirectResponse
+    {
+        $tiketSession = session('tiket', []);
+        $orderIdTerkait = trim((string) $request->input('order_id', ''));
+        $ditemukan = false;
+
+        foreach ($tiketSession as &$t) {
+            $cocokKode = ($t['kode'] ?? null) === $kode;
+            $cocokOrder = $orderIdTerkait === '' || (($t['order_id'] ?? null) === $orderIdTerkait);
+            if ($cocokKode && $cocokOrder) {
+                $t['status'] = 'selesai';
+                if ($orderIdTerkait === '') {
+                    $orderIdTerkait = (string) ($t['order_id'] ?? '');
+                }
+                $ditemukan = true;
+            }
+        }
+        unset($t);
+
+        if ($orderIdTerkait === '') {
+            $orderCocok = Order::query()
+                ->where('tickets_payload', 'like', '%'.$kode.'%')
+                ->orderByDesc('id')
+                ->first();
+            $orderIdTerkait = (string) ($orderCocok?->order_id ?? '');
+        }
+
+        if ($orderIdTerkait !== '') {
+            $order = Order::where('order_id', $orderIdTerkait)->first();
+            if ($order) {
+                $payload = is_array($order->tickets_payload)
+                    ? $order->tickets_payload
+                    : (json_decode((string) ($order->tickets_payload ?? '[]'), true) ?: []);
+
+                foreach ($payload as &$pt) {
+                    if (($pt['kode'] ?? null) === $kode) {
+                        $pt['status'] = 'selesai';
+                        $ditemukan = true;
+                    }
+                }
+                unset($pt);
+
+                $semuaSelesai = ! empty($payload) && collect($payload)->every(fn ($pt) => ($pt['status'] ?? null) === 'selesai');
+                $order->update([
+                    'tickets_payload' => $payload,
+                    'status'          => $semuaSelesai ? 'selesai' : $order->status,
+                ]);
+            }
+        }
+
+        if (! $ditemukan) {
+            return back()->with('error', 'Tiket tidak ditemukan.');
+        }
+
+        session(['tiket' => $tiketSession]);
+        $this->sinkronkanStatusDariOrder($request);
+
+        return back()->with('success', "Tiket {$kode} ditandai selesai diambil.");
+    }
+
+    public function midtransNotification(Request $request, MidtransService $midtrans): JsonResponse
+    {
+        $notif = $request->all();
+
+        if (! $midtrans->validasiSignature($notif)) {
+            return response()->json(['message' => 'Invalid signature'], 403);
+        }
+
+        $order = Order::where('order_id', (string) ($notif['order_id'] ?? ''))->first();
+        if (! $order) {
+            return response()->json(['message' => 'Order not found'], 404);
+        }
+
+        $txStatus = (string) ($notif['transaction_status'] ?? 'pending');
+        $fraudStatus = $notif['fraud_status'] ?? null;
+        $statusBaru = $midtrans->pemetaanStatus($txStatus, $fraudStatus);
+
+        if ($order->status === 'selesai') {
+            $statusBaru = 'selesai';
+        }
+
+        $this->terapkanStatusOrder($order, $statusBaru, $txStatus, $notif['transaction_id'] ?? $order->midtrans_transaction_id, $request);
+
+        return response()->json(['message' => 'OK']);
     }
 
     public function favoritToggle(Request $request): RedirectResponse
@@ -972,6 +1526,408 @@ class CustomerController extends Controller
      |  PEMBANTU
      | ====================================================================*/
 
+    private function produkTersediaSaatIni(): Collection
+    {
+        $now = Product::currentTime();
+
+        return Product::with('store')
+            ->listed()
+            ->get()
+            ->filter(fn (Product $p) => (bool) $p->is_active && $p->isAvailableForOrder($now))
+            ->values();
+    }
+
+    private function tokoMasihBukaUntukOrder(Store $store, ?Carbon $referensi = null): bool
+    {
+        $now = Product::currentTime($referensi);
+        $rawTutup = '';
+
+        foreach (['jam_tutup', 'close_time', 'tutup_jam', 'closing_time', 'jam_selesai', 'end_time'] as $col) {
+            $val = $store->{$col} ?? null;
+            if ($val instanceof Carbon) {
+                $rawTutup = $val->copy()->setTimezone($now->getTimezone())->format('H:i');
+                break;
+            }
+            if (is_string($val) && trim($val) !== '') {
+                $rawTutup = trim($val);
+                break;
+            }
+        }
+
+        if ($rawTutup === '') {
+            $op = (string) ($store->jam_operasional ?? ($store->operating_hours ?? ($store->jam_buka_tutup ?? '')));
+            if ($op !== '' && preg_match('/(\d{1,2}[:.]\d{2})\s*(?:-|–|—|s\/d|sampai|to)\s*(\d{1,2}[:.]\d{2})/i', $op, $m)) {
+                $rawTutup = $m[2];
+            }
+        }
+
+        $rawTutup = str_replace('.', ':', $rawTutup);
+        if (! preg_match('/^(\d{1,2}):(\d{2})/', $rawTutup, $m)) {
+            return true;
+        }
+
+        $jam = max(0, min(23, (int) $m[1]));
+        $menit = max(0, min(59, (int) $m[2]));
+        $tutupHariIni = $now->copy()->setTime($jam, $menit, 0);
+
+        return $tutupHariIni->gt($now);
+    }
+
+    private function selesaikanTokoIdDariNama(int $tokoId, ?string $namaToko): int
+    {
+        if ($tokoId > 0) {
+            return $tokoId;
+        }
+
+        $namaBersih = trim((string) $namaToko);
+        if ($namaBersih === '') {
+            return 0;
+        }
+
+        static $cacheToko = null;
+        if ($cacheToko === null) {
+            $cacheToko = Store::query()
+                ->select('id', 'name')
+                ->get()
+                ->mapWithKeys(fn (Store $s) => [Str::lower(trim((string) $s->name)) => (int) $s->id]);
+        }
+
+        $kunci = Str::lower($namaBersih);
+        if ($cacheToko->has($kunci)) {
+            return (int) $cacheToko->get($kunci);
+        }
+
+        foreach ($cacheToko as $namaKey => $idToko) {
+            if ($namaKey !== '' && (Str::contains($namaKey, $kunci) || Str::contains($kunci, $namaKey))) {
+                return (int) $idToko;
+            }
+        }
+
+        return 0;
+    }
+
+    private function terapkanStatusOrder(Order $order, string $statusBaru, string $midtransStatus, ?string $transactionId = null, ?Request $request = null): void
+    {
+        $statusSebelumnya = $order->status;
+
+        $updateData = [
+            'status'          => $statusBaru,
+            'midtrans_status' => $midtransStatus,
+        ];
+
+        if (Schema::hasColumn('orders', 'payment_status')) {
+            if (in_array($statusBaru, ['lunas', 'aktif', 'selesai'], true)) {
+                $updateData['payment_status'] = 'paid';
+            } elseif (in_array($statusBaru, ['kedaluwarsa', 'dibatalkan'], true)) {
+                $updateData['payment_status'] = $statusBaru;
+            }
+        }
+
+        if ($transactionId) {
+            $updateData['midtrans_transaction_id'] = $transactionId;
+        }
+
+        if (in_array($statusBaru, ['lunas', 'aktif'], true) && ! $order->paid_at) {
+            $updateData['paid_at'] = Product::currentTime();
+        }
+
+        $payload = is_array($order->tickets_payload)
+            ? $order->tickets_payload
+            : (json_decode((string) ($order->tickets_payload ?? '[]'), true) ?: []);
+
+        foreach ($payload as &$pt) {
+            if (($pt['status'] ?? null) !== 'selesai') {
+                $pt['status'] = match ($statusBaru) {
+                    'lunas', 'aktif' => 'aktif',
+                    'selesai'        => 'selesai',
+                    'kedaluwarsa'    => 'kedaluwarsa',
+                    'dibatalkan'     => 'dibatalkan',
+                    default          => 'pending',
+                };
+            }
+        }
+        unset($pt);
+        $updateData['tickets_payload'] = $payload;
+
+        $order->update($updateData);
+
+        if (in_array($statusBaru, ['kedaluwarsa', 'dibatalkan'], true) && $statusSebelumnya === 'pending') {
+            foreach ($payload as $pt) {
+                foreach (($pt['items'] ?? []) as $it) {
+                    if (! empty($it['produk_id']) && ! empty($it['qty'])) {
+                        Product::where('id', (int) $it['produk_id'])->increment('stock', (int) $it['qty']);
+                    }
+                }
+            }
+        }
+
+        $this->sinkronkanStatusDariOrder($request);
+    }
+
+    private function kumpulkanSemuaTiket(?Request $request = null): array
+    {
+        $tiketSession = session('tiket', []);
+        $byKunci = [];
+
+        $user = $request?->user() ?? auth()->user();
+        $userId = $user?->id;
+        $sessionProfil = session('profil_pelanggan', []);
+
+        $emails = collect([
+            $user?->email ?? null,
+            $sessionProfil['email'] ?? null,
+        ])->map(fn ($e) => is_string($e) ? Str::lower(trim($e)) : '')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $sessionOrderIds = collect($tiketSession)
+            ->pluck('order_id')
+            ->merge(session('order_ids', []))
+            ->push(session('last_order_id'))
+            ->map(fn ($id) => is_string($id) ? trim($id) : '')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $ordersQuery = Order::query();
+        $hasFilter = (bool) $userId || ! empty($emails) || ! empty($sessionOrderIds);
+
+        if ($hasFilter) {
+            $ordersQuery->where(function ($sub) use ($userId, $emails, $sessionOrderIds) {
+                $added = false;
+
+                if ($userId) {
+                    $sub->where('user_id', $userId);
+                    $added = true;
+
+                    if (Schema::hasColumn('orders', 'customer_id')) {
+                        $sub->orWhere('customer_id', $userId);
+                    }
+                }
+
+                if (! empty($emails)) {
+                    $emailClause = function ($eq) use ($emails) {
+                        foreach ($emails as $idx => $em) {
+                            if ($idx === 0) {
+                                $eq->whereRaw('LOWER(TRIM(COALESCE(customer_email, ""))) = ?', [$em]);
+                            } else {
+                                $eq->orWhereRaw('LOWER(TRIM(COALESCE(customer_email, ""))) = ?', [$em]);
+                            }
+                        }
+                    };
+                    if ($added) {
+                        $sub->orWhere($emailClause);
+                    } else {
+                        $sub->where($emailClause);
+                        $added = true;
+                    }
+                }
+
+                if (! empty($sessionOrderIds)) {
+                    $idClause = function ($iq) use ($sessionOrderIds) {
+                        $iq->whereIn('order_id', $sessionOrderIds);
+                        if (Schema::hasColumn('orders', 'order_code')) {
+                            $iq->orWhereIn('order_code', $sessionOrderIds);
+                        }
+                    };
+                    if ($added) {
+                        $sub->orWhere($idClause);
+                    } else {
+                        $sub->where($idClause);
+                    }
+                }
+            });
+        } else {
+            $ordersQuery->whereRaw('1 = 0');
+        }
+
+        $orders = $ordersQuery->orderByDesc('id')->get();
+
+        $sessionByOrderAndKode = [];
+        foreach ($tiketSession as $t) {
+            $arr = is_array($t) ? $t : (array) $t;
+            $kd = trim((string) ($arr['kode'] ?? ''));
+            $oid = trim((string) ($arr['order_id'] ?? ''));
+            if ($kd !== '' && $oid !== '') {
+                $sessionByOrderAndKode[$oid.'|'.$kd] = $arr;
+            }
+        }
+
+        $now = Product::currentTime();
+        $nowTs = $now->timestamp;
+
+        foreach ($orders as $order) {
+            $rawPayload = $order->tickets_payload;
+            if (is_array($rawPayload)) {
+                $payload = $rawPayload;
+            } elseif (is_string($rawPayload) && trim($rawPayload) !== '') {
+                $decoded = json_decode($rawPayload, true);
+                if (is_string($decoded)) {
+                    $decoded = json_decode($decoded, true);
+                }
+                $payload = is_array($decoded) ? $decoded : [];
+            } else {
+                $payload = [];
+            }
+
+            if (empty($payload)) {
+                $payload = [[
+                    'kode'        => 'TKT-'.$order->order_id,
+                    'order_id'    => $order->order_id,
+                    'toko_id'     => (int) ($order->store_id ?? 0),
+                    'toko'        => 'Mitra Toko',
+                    'alamat'      => '',
+                    'items'       => [],
+                    'total'       => (int) ($order->total_amount ?? 0),
+                    'metode'      => (string) ($order->payment_method ?? 'Midtrans'),
+                    'status'      => (string) ($order->status ?? 'pending'),
+                    'dibuat'      => $order->created_at?->timestamp ?? $nowTs,
+                    'batas_ambil' => ($order->created_at?->timestamp ?? $nowTs) + 7200,
+                ]];
+            }
+
+            $statusOrder = strtolower(trim((string) $order->status));
+            $statusMidtrans = strtolower(trim((string) $order->midtrans_status));
+            $statusPayment = strtolower(trim((string) ($order->payment_status ?? '')));
+
+            $sudahBayar = in_array($statusOrder, ['lunas', 'aktif', 'paid', 'settlement', 'capture'], true)
+                || in_array($statusMidtrans, ['settlement', 'capture'], true)
+                || in_array($statusPayment, ['paid', 'lunas', 'settlement', 'capture'], true);
+
+            $payloadDiubah = false;
+            foreach ($payload as &$ptRef) {
+                if (! is_array($ptRef)) {
+                    $ptRef = (array) $ptRef;
+                }
+                $stPt = strtolower(trim((string) ($ptRef['status'] ?? 'pending')));
+                if ($sudahBayar && ! in_array($stPt, ['aktif', 'lunas', 'selesai', 'kedaluwarsa', 'dibatalkan'], true)) {
+                    $ptRef['status'] = 'aktif';
+                    $payloadDiubah = true;
+                }
+            }
+            unset($ptRef);
+
+            if ($sudahBayar) {
+                $updateOrder = [];
+                if ($statusOrder === 'pending' || $statusOrder === '') {
+                    $updateOrder['status'] = 'lunas';
+                    $statusOrder = 'lunas';
+                }
+                if ($statusMidtrans === '' || $statusMidtrans === 'pending') {
+                    $updateOrder['midtrans_status'] = 'settlement';
+                }
+                if (Schema::hasColumn('orders', 'payment_status') && $statusPayment !== 'paid') {
+                    $updateOrder['payment_status'] = 'paid';
+                }
+                if (! $order->paid_at && Schema::hasColumn('orders', 'paid_at')) {
+                    $updateOrder['paid_at'] = $now;
+                }
+                if ($payloadDiubah) {
+                    $updateOrder['tickets_payload'] = $payload;
+                }
+                if (! empty($updateOrder)) {
+                    $order->forceFill($updateOrder)->save();
+                }
+            }
+
+            foreach ($payload as $idx => $pt) {
+                $itemTiket = is_array($pt) ? $pt : (array) $pt;
+                $kode = trim((string) ($itemTiket['kode'] ?? ($order->order_id.'-T'.($idx + 1))));
+                if ($kode === '') {
+                    $kode = $order->order_id.'-T'.($idx + 1);
+                }
+
+                $statusTiket = strtolower(trim((string) ($itemTiket['status'] ?? 'pending')));
+
+                $dibuatTs = ! empty($itemTiket['dibuat'])
+                    ? (int) $itemTiket['dibuat']
+                    : ($order->created_at?->timestamp ?? $nowTs);
+
+                $batasTs = ! empty($itemTiket['batas_ambil'])
+                    ? (int) $itemTiket['batas_ambil']
+                    : ($nowTs + 7200);
+
+                $tokoId = (int) ($itemTiket['toko_id'] ?? ($order->store_id ?? 0));
+                $tokoNama = (string) ($itemTiket['toko'] ?? 'Mitra Toko');
+                $resolvedTokoId = $this->selesaikanTokoIdDariNama($tokoId, $tokoNama);
+                $storeModel = $resolvedTokoId > 0 ? Store::find($resolvedTokoId) : null;
+
+                $sudahSelesaiAtauBatal = $statusOrder === 'selesai'
+                    || $statusTiket === 'selesai'
+                    || in_array($statusOrder, ['dibatalkan', 'cancel', 'canceled', 'deny', 'failure'], true)
+                    || in_array($statusTiket, ['dibatalkan', 'cancel', 'canceled', 'deny', 'failure'], true);
+
+                if ($statusOrder === 'selesai' || $statusTiket === 'selesai') {
+                    $statusFinal = 'selesai';
+                } elseif (in_array($statusOrder, ['dibatalkan', 'cancel', 'canceled', 'deny', 'failure'], true)
+                    || in_array($statusTiket, ['dibatalkan', 'cancel', 'canceled', 'deny', 'failure'], true)) {
+                    $statusFinal = 'dibatalkan';
+                } elseif (in_array($statusOrder, ['kedaluwarsa', 'kadaluwarsa', 'expire', 'expired'], true)
+                    || in_array($statusTiket, ['kedaluwarsa', 'kadaluwarsa', 'expire', 'expired'], true)
+                    || (! $sudahSelesaiAtauBatal && $batasTs > 0 && $batasTs <= $nowTs)) {
+                    $statusFinal = 'kedaluwarsa';
+                } elseif ($sudahBayar) {
+                    $statusFinal = 'aktif';
+                } else {
+                    $statusFinal = $statusTiket !== '' ? $statusTiket : 'pending';
+                }
+
+                $existing = $sessionByOrderAndKode[$order->order_id.'|'.$kode] ?? [];
+                $itemsDariDb = ! empty($itemTiket['items']) ? $itemTiket['items'] : [];
+                $itemsFinal = ! empty($itemsDariDb) ? $itemsDariDb : ($existing['items'] ?? []);
+
+                $kunciUnik = 'ord_'.(int) $order->id.'_'.$idx.'_'.$kode;
+
+                $byKunci[$kunciUnik] = array_merge($existing, [
+                    'order_db_id' => (int) $order->id,
+                    '_item_idx'   => (int) $idx,
+                    'kode'        => $kode,
+                    'qr_payload'  => $itemTiket['qr_payload'] ?? ($existing['qr_payload'] ?? null),
+                    'order_id'    => $itemTiket['order_id'] ?? $order->order_id,
+                    'toko_id'     => $resolvedTokoId ?: ($existing['toko_id'] ?? 0),
+                    'toko'        => $itemTiket['toko'] ?? ($existing['toko'] ?? ($storeModel?->name ?? 'Mitra Toko')),
+                    'alamat'      => $itemTiket['alamat'] ?? ($existing['alamat'] ?? ($storeModel?->address ?? '')),
+                    'items'       => $itemsFinal,
+                    'total'       => isset($itemTiket['total']) ? (int) $itemTiket['total'] : (int) ($order->total_amount ?? 0),
+                    'metode'      => $itemTiket['metode'] ?? ($order->payment_method ?? ($existing['metode'] ?? 'Midtrans')),
+                    'status'      => $statusFinal,
+                    'dibuat'      => $dibuatTs,
+                    'batas_ambil' => $batasTs,
+                ]);
+            }
+        }
+
+        return array_values($byKunci);
+    }
+
+    private function sinkronkanStatusDariOrder(?Request $request = null): void
+    {
+        $tiketGabungan = $this->kumpulkanSemuaTiket($request);
+        if (! empty($tiketGabungan)) {
+            session(['tiket' => $tiketGabungan]);
+        }
+    }
+
+    private function normalisasiObjekTiket(mixed $t): object
+    {
+        $now = Product::currentTime();
+        $nowTs = $now->timestamp;
+        $obj = (object) $t;
+        $obj->dibuat = Carbon::createFromTimestamp((int) ($obj->dibuat ?? $nowTs), $now->getTimezone());
+        $obj->batas_ambil = Carbon::createFromTimestamp((int) ($obj->batas_ambil ?? ($nowTs + 7200)), $now->getTimezone());
+
+        $statusSaatIni = strtolower(trim((string) ($obj->status ?? 'aktif')));
+        if (in_array($statusSaatIni, ['lunas', 'paid', 'settlement', 'capture'], true)) {
+            $statusSaatIni = 'aktif';
+        }
+        $obj->status = $statusSaatIni !== '' ? $statusSaatIni : 'aktif';
+
+        return $obj;
+    }
+
     private function perkayaItemsTiket(iterable $rawItems, int $tokoIdTiket = 0): array
     {
         static $byId = null;
@@ -1004,6 +1960,8 @@ class CustomerController extends Controller
             }
 
             $fotoKandidat = $arr['foto'] ?? ($model ? $this->ekstrakFotoProduk($model) : null);
+            $arr['produk_id'] = (int) ($arr['produk_id'] ?? ($model?->id ?? 0));
+            $arr['slug'] = $arr['slug'] ?? ($model?->slug ?? null);
             $arr['foto'] = $this->normalisasiUrlFoto($fotoKandidat);
             $arr['ikon'] = $arr['ikon'] ?? ($model?->category_icon ?? '🍽️');
 
@@ -1070,35 +2028,6 @@ class CustomerController extends Controller
         return asset($stripped);
     }
 
-    private function jamTutupTokoCarbon(Store $store, ?Carbon $referensi = null): ?Carbon
-    {
-        $acuan = ($referensi ?? now())->copy();
-        $rawTutup = trim((string) ($store->jam_tutup ?? ($store->close_time ?? ($store->tutup_jam ?? ''))));
-
-        if ($rawTutup === '' && ! empty($store->jam_operasional ?? ($store->operating_hours ?? ''))) {
-            $op = (string) ($store->jam_operasional ?? $store->operating_hours);
-            if (preg_match('/(\d{1,2}[:.]\d{2})\s*(?:-|–|s\/d|to)\s*(\d{1,2}[:.]\d{2})/i', $op, $m)) {
-                $rawTutup = $m[2];
-            }
-        }
-
-        $rawTutup = str_replace('.', ':', $rawTutup);
-        if (! preg_match('/^(\d{1,2}):(\d{2})/', $rawTutup, $m)) {
-            return null;
-        }
-
-        $jam = max(0, min(23, (int) $m[1]));
-        $menit = max(0, min(59, (int) $m[2]));
-
-        $tutupCarbon = $acuan->copy()->setTime($jam, $menit, 0);
-
-        if ($tutupCarbon->lte($acuan)) {
-            $tutupCarbon->addDay();
-        }
-
-        return $tutupCarbon;
-    }
-
     private function ekstrakLokasi(Request $request): array
     {
         $sessionLokasi = session('lokasi_customer', []);
@@ -1130,40 +2059,415 @@ class CustomerController extends Controller
         return [$lat, $lng, $radiusKm, $lokasiAktif, $lokasiLabel];
     }
 
+    private function tabelRatingTersedia(): ?string
+    {
+        foreach (['store_reviews', 'reviews', 'ratings'] as $tabel) {
+            if (Schema::hasTable($tabel) && Schema::hasColumn($tabel, 'store_id')) {
+                if (Schema::hasColumn($tabel, 'rating') || Schema::hasColumn($tabel, 'stars')) {
+                    return $tabel;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private function ringkasanRatingSemuaProduk(): array
+    {
+        static $cache = null;
+        if ($cache !== null) {
+            return $cache;
+        }
+
+        $tabel = $this->tabelRatingTersedia();
+        if ($tabel === null) {
+            return $cache = ['by_id' => [], 'by_nama_toko' => [], 'by_nama' => []];
+        }
+
+        $kolomRating = Schema::hasColumn($tabel, 'rating') ? 'rating' : 'stars';
+        $hasItemRatings = Schema::hasColumn($tabel, 'item_ratings');
+        $hasPurchasedItems = Schema::hasColumn($tabel, 'purchased_items');
+
+        if (! $hasItemRatings && ! $hasPurchasedItems) {
+            return $cache = ['by_id' => [], 'by_nama_toko' => [], 'by_nama' => []];
+        }
+
+        $rows = DB::table($tabel)
+            ->select('store_id', $kolomRating.' as store_rating', ...array_filter([
+                $hasItemRatings ? 'item_ratings' : null,
+                $hasPurchasedItems ? 'purchased_items' : null,
+            ]))
+            ->get();
+
+        $aggId = [];
+        $aggNamaToko = [];
+        $aggNama = [];
+
+        foreach ($rows as $r) {
+            $storeId = (int) ($r->store_id ?? 0);
+            $fallbackRating = max(1, min(5, (int) ($r->store_rating ?? 5)));
+
+            $rawJson = $hasItemRatings && ! empty($r->item_ratings)
+                ? $r->item_ratings
+                : ($hasPurchasedItems && ! empty($r->purchased_items) ? $r->purchased_items : null);
+
+            if (empty($rawJson)) {
+                continue;
+            }
+
+            $decoded = is_array($rawJson) ? $rawJson : json_decode((string) $rawJson, true);
+            if (! is_array($decoded)) {
+                continue;
+            }
+
+            foreach ($decoded as $it) {
+                $arr = is_array($it) ? $it : (array) $it;
+                $produkId = (int) ($arr['produk_id'] ?? 0);
+                $nama = trim((string) ($arr['nama'] ?? ''));
+                $ratingItem = max(1, min(5, (int) ($arr['rating'] ?? $fallbackRating)));
+
+                if ($produkId > 0) {
+                    $aggId[$produkId]['sum'] = ($aggId[$produkId]['sum'] ?? 0) + $ratingItem;
+                    $aggId[$produkId]['cnt'] = ($aggId[$produkId]['cnt'] ?? 0) + 1;
+                }
+
+                if ($nama !== '') {
+                    $kunciNama = Str::lower($nama);
+                    $aggNama[$kunciNama]['sum'] = ($aggNama[$kunciNama]['sum'] ?? 0) + $ratingItem;
+                    $aggNama[$kunciNama]['cnt'] = ($aggNama[$kunciNama]['cnt'] ?? 0) + 1;
+
+                    if ($storeId > 0) {
+                        $kunciToko = $storeId.'|'.$kunciNama;
+                        $aggNamaToko[$kunciToko]['sum'] = ($aggNamaToko[$kunciToko]['sum'] ?? 0) + $ratingItem;
+                        $aggNamaToko[$kunciToko]['cnt'] = ($aggNamaToko[$kunciToko]['cnt'] ?? 0) + 1;
+                    }
+                }
+            }
+        }
+
+        $format = fn (array $map) => collect($map)->mapWithKeys(fn ($v, $k) => [
+            $k => (object) [
+                'rata'   => ($v['cnt'] ?? 0) > 0 ? round($v['sum'] / $v['cnt'], 1) : null,
+                'jumlah' => (int) ($v['cnt'] ?? 0),
+            ],
+        ])->all();
+
+        return $cache = [
+            'by_id'        => $format($aggId),
+            'by_nama_toko' => $format($aggNamaToko),
+            'by_nama'      => $format($aggNama),
+        ];
+    }
+
+    private function hitungRatingProduk(Product $p): object
+    {
+        $ringkas = $this->ringkasanRatingSemuaProduk();
+        $pid = (int) $p->id;
+        $kunciToko = (int) $p->store_id.'|'.Str::lower(trim((string) $p->name));
+        $kunciNama = Str::lower(trim((string) $p->name));
+
+        if ($pid > 0 && isset($ringkas['by_id'][$pid])) {
+            return $ringkas['by_id'][$pid];
+        }
+        if (isset($ringkas['by_nama_toko'][$kunciToko])) {
+            return $ringkas['by_nama_toko'][$kunciToko];
+        }
+        if ($kunciNama !== '' && isset($ringkas['by_nama'][$kunciNama])) {
+            return $ringkas['by_nama'][$kunciNama];
+        }
+
+        return (object) ['rata' => null, 'jumlah' => 0];
+    }
+
+    private function ambilUlasanProduk(Product $p): Collection
+    {
+        $tabel = $this->tabelRatingTersedia();
+        if ($tabel === null) {
+            return collect();
+        }
+
+        $kolomRating = Schema::hasColumn($tabel, 'rating') ? 'rating' : 'stars';
+        $hasComment = Schema::hasColumn($tabel, 'comment');
+        $hasReviewerName = Schema::hasColumn($tabel, 'reviewer_name');
+        $hasItemRatings = Schema::hasColumn($tabel, 'item_ratings');
+        $hasPurchasedItems = Schema::hasColumn($tabel, 'purchased_items');
+        $hasUserId = Schema::hasColumn($tabel, 'user_id');
+        $hasCreatedAt = Schema::hasColumn($tabel, 'created_at');
+
+        if (! $hasItemRatings && ! $hasPurchasedItems) {
+            return collect();
+        }
+
+        $query = DB::table($tabel)->where('store_id', $p->store_id);
+        if ($hasCreatedAt) {
+            $query->orderByDesc('created_at');
+        }
+        $query->orderByDesc('id');
+
+        $rows = $query->limit(30)->get();
+
+        $userNames = collect();
+        if ($hasUserId && Schema::hasTable('users') && Schema::hasColumn('users', 'name')) {
+            $userIds = $rows->pluck('user_id')->filter()->unique()->values()->all();
+            if (! empty($userIds)) {
+                $userNames = DB::table('users')->whereIn('id', $userIds)->pluck('name', 'id');
+            }
+        }
+
+        $hasil = collect();
+        $namaProdukLower = Str::lower(trim((string) $p->name));
+
+        foreach ($rows as $r) {
+            $rawJson = $hasItemRatings && ! empty($r->item_ratings)
+                ? $r->item_ratings
+                : ($hasPurchasedItems && ! empty($r->purchased_items) ? $r->purchased_items : null);
+
+            if (empty($rawJson)) {
+                continue;
+            }
+
+            $decoded = is_array($rawJson) ? $rawJson : json_decode((string) $rawJson, true);
+            if (! is_array($decoded)) {
+                continue;
+            }
+
+            $itemCocok = null;
+            foreach ($decoded as $it) {
+                $arr = is_array($it) ? $it : (array) $it;
+                $itId = (int) ($arr['produk_id'] ?? 0);
+                $itNama = Str::lower(trim((string) ($arr['nama'] ?? '')));
+
+                if (($itId > 0 && $itId === (int) $p->id) || ($itNama !== '' && $itNama === $namaProdukLower)) {
+                    $itemCocok = $arr;
+                    break;
+                }
+            }
+
+            if ($itemCocok === null) {
+                continue;
+            }
+
+            $nama = 'Pelanggan BungkusIn';
+            if ($hasReviewerName && ! empty($r->reviewer_name)) {
+                $nama = (string) $r->reviewer_name;
+            } elseif ($hasUserId && ! empty($r->user_id) && isset($userNames[$r->user_id])) {
+                $nama = (string) $userNames[$r->user_id];
+            }
+
+            $tanggalTeks = 'Baru saja';
+            if (! empty($r->created_at)) {
+                try {
+                    $tanggalTeks = Carbon::parse($r->created_at)->translatedFormat('d M Y');
+                } catch (Throwable) {
+                    $tanggalTeks = 'Baru saja';
+                }
+            }
+
+            $ratingItem = max(1, min(5, (int) ($itemCocok['rating'] ?? ($r->{$kolomRating} ?? 5))));
+
+            $hasil->push((object) [
+                'nama'         => $nama,
+                'inisial'      => Str::upper(Str::substr(trim($nama), 0, 1) ?: 'P'),
+                'rating'       => $ratingItem,
+                'comment'      => $hasComment ? trim((string) ($r->comment ?? '')) : '',
+                'qty'          => max(1, (int) ($itemCocok['qty'] ?? 1)),
+                'tanggal_teks' => $tanggalTeks,
+            ]);
+        }
+
+        return $hasil->values();
+    }
+
     private function hitungRatingToko(int $storeId): object
     {
-        foreach (['reviews', 'store_reviews', 'ratings'] as $tabel) {
-            if (Schema::hasTable($tabel)) {
-                $kolomStore  = Schema::hasColumn($tabel, 'store_id') ? 'store_id' : null;
-                $kolomRating = Schema::hasColumn($tabel, 'rating')
-                    ? 'rating'
-                    : (Schema::hasColumn($tabel, 'stars') ? 'stars' : null);
+        $tabel = $this->tabelRatingTersedia();
+        if ($tabel !== null) {
+            $kolomRating = Schema::hasColumn($tabel, 'rating') ? 'rating' : 'stars';
+            $row = DB::table($tabel)
+                ->where('store_id', $storeId)
+                ->selectRaw("COUNT(*) as jml, AVG($kolomRating) as rata")
+                ->first();
 
-                if ($kolomStore && $kolomRating) {
-                    $row = DB::table($tabel)
-                        ->where($kolomStore, $storeId)
-                        ->selectRaw("COUNT(*) as jml, AVG($kolomRating) as rata")
-                        ->first();
+            $jml = (int) ($row->jml ?? 0);
 
-                    $jml = (int) ($row->jml ?? 0);
-
-                    return (object) [
-                        'rata'   => $jml > 0 ? round((float) $row->rata, 1) : null,
-                        'jumlah' => $jml,
-                    ];
-                }
+            if ($jml > 0) {
+                return (object) [
+                    'rata'   => round((float) $row->rata, 1),
+                    'jumlah' => $jml,
+                ];
             }
         }
 
         return (object) ['rata' => null, 'jumlah' => 0];
     }
 
+    private function ambilUlasanPenggunaByTiket(Request $request): Collection
+    {
+        $user = $request->user();
+        $tabel = $this->tabelRatingTersedia();
+
+        if (! $user || $tabel === null || ! Schema::hasColumn($tabel, 'user_id')) {
+            return collect();
+        }
+
+        $kolomRating = Schema::hasColumn($tabel, 'rating') ? 'rating' : 'stars';
+        $hasTicketCode = Schema::hasColumn($tabel, 'ticket_code');
+        $hasOrderCode = Schema::hasColumn($tabel, 'order_code');
+        $hasComment = Schema::hasColumn($tabel, 'comment');
+        $hasCreatedAt = Schema::hasColumn($tabel, 'created_at');
+        $hasItemRatings = Schema::hasColumn($tabel, 'item_ratings');
+        $hasPurchasedItems = Schema::hasColumn($tabel, 'purchased_items');
+
+        if (! $hasTicketCode) {
+            return collect();
+        }
+
+        $rows = DB::table($tabel)
+            ->where('user_id', $user->id)
+            ->whereNotNull('ticket_code')
+            ->get();
+
+        $peta = collect();
+
+        foreach ($rows as $r) {
+            $kode = Str::upper(trim((string) ($r->ticket_code ?? '')));
+            if ($kode === '') {
+                continue;
+            }
+
+            $tanggal = '';
+            if ($hasCreatedAt && ! empty($r->created_at)) {
+                try {
+                    $tanggal = Carbon::parse($r->created_at)->translatedFormat('d M Y');
+                } catch (Throwable) {
+                    $tanggal = '';
+                }
+            }
+
+            $itemRatings = [];
+            $sumberItem = $hasItemRatings && ! empty($r->item_ratings)
+                ? $r->item_ratings
+                : ($hasPurchasedItems && ! empty($r->purchased_items) ? $r->purchased_items : null);
+
+            if (! empty($sumberItem)) {
+                $decoded = is_array($sumberItem) ? $sumberItem : json_decode((string) $sumberItem, true);
+                if (is_array($decoded)) {
+                    $itemRatings = $decoded;
+                }
+            }
+
+            $ulasanObj = (object) [
+                'rating'       => max(1, min(5, (int) ($r->{$kolomRating} ?? 5))),
+                'comment'      => $hasComment ? trim((string) ($r->comment ?? '')) : '',
+                'tanggal'      => $tanggal,
+                'item_ratings' => $itemRatings,
+            ];
+
+            $orderCodeRow = ($hasOrderCode && ! empty($r->order_code))
+                ? trim((string) $r->order_code)
+                : '';
+
+            if ($orderCodeRow !== '') {
+                $peta->put($orderCodeRow.'|'.$kode, $ulasanObj);
+            }
+            $peta->put($kode, $ulasanObj);
+        }
+
+        return $peta;
+    }
+
+    private function ambilUlasanToko(int $storeId): Collection
+    {
+        $tabel = $this->tabelRatingTersedia();
+        if ($tabel !== null) {
+            $kolomRating = Schema::hasColumn($tabel, 'rating') ? 'rating' : 'stars';
+            $hasComment = Schema::hasColumn($tabel, 'comment');
+            $hasReviewerName = Schema::hasColumn($tabel, 'reviewer_name');
+            $hasPurchasedItems = Schema::hasColumn($tabel, 'purchased_items');
+            $hasUserId = Schema::hasColumn($tabel, 'user_id');
+            $hasCreatedAt = Schema::hasColumn($tabel, 'created_at');
+
+            $query = DB::table($tabel)->where('store_id', $storeId);
+            if ($hasCreatedAt) {
+                $query->orderByDesc('created_at');
+            }
+            $query->orderByDesc('id');
+
+            $rows = $query->limit(20)->get();
+
+            $userNames = collect();
+            if ($hasUserId && Schema::hasTable('users') && Schema::hasColumn('users', 'name')) {
+                $userIds = $rows->pluck('user_id')->filter()->unique()->values()->all();
+                if (! empty($userIds)) {
+                    $userNames = DB::table('users')->whereIn('id', $userIds)->pluck('name', 'id');
+                }
+            }
+
+            if ($rows->isNotEmpty()) {
+                return $rows->map(function ($r) use ($kolomRating, $hasComment, $hasReviewerName, $hasPurchasedItems, $hasUserId, $userNames) {
+                    $nama = 'Pelanggan BungkusIn';
+                    if ($hasReviewerName && ! empty($r->reviewer_name)) {
+                        $nama = (string) $r->reviewer_name;
+                    } elseif ($hasUserId && ! empty($r->user_id) && isset($userNames[$r->user_id])) {
+                        $nama = (string) $userNames[$r->user_id];
+                    }
+
+                    $tanggalTeks = 'Baru saja';
+                    if (! empty($r->created_at)) {
+                        try {
+                            $tanggalTeks = Carbon::parse($r->created_at)->translatedFormat('d M Y');
+                        } catch (Throwable) {
+                            $tanggalTeks = 'Baru saja';
+                        }
+                    }
+
+                    $itemsDibeli = [];
+                    if ($hasPurchasedItems && ! empty($r->purchased_items)) {
+                        $decoded = is_array($r->purchased_items)
+                            ? $r->purchased_items
+                            : json_decode((string) $r->purchased_items, true);
+
+                        if (is_array($decoded)) {
+                            $itemsDibeli = collect($decoded)->map(function ($it) {
+                                if (is_array($it)) {
+                                    $namaPaket = trim((string) ($it['nama'] ?? 'Paket'));
+                                    $qty = max(1, (int) ($it['qty'] ?? 1));
+                                    $ratingTag = isset($it['rating']) ? ' · '.max(1, min(5, (int) $it['rating'])).'★' : '';
+
+                                    return "{$namaPaket} ×{$qty}{$ratingTag}";
+                                }
+
+                                return trim((string) $it);
+                            })->filter()->values()->all();
+                        }
+                    }
+
+                    return (object) [
+                        'nama'            => $nama,
+                        'inisial'         => Str::upper(Str::substr(trim($nama), 0, 1) ?: 'P'),
+                        'rating'          => max(1, min(5, (int) ($r->{$kolomRating} ?? 5))),
+                        'comment'         => $hasComment ? trim((string) ($r->comment ?? '')) : '',
+                        'purchased_items' => $itemsDibeli,
+                        'tanggal_teks'    => $tanggalTeks,
+                    ];
+                })->values();
+            }
+        }
+
+        return collect();
+    }
+
     private function tampil(Product $p, ?float $jarakKm = null): object
     {
+        $now = Product::currentTime();
         $toko  = $p->store;
-        $menit = $p->pickup_deadline
-            ? max(0, intdiv($p->pickup_deadline->timestamp - now()->timestamp, 60))
+        $batasEfektif = $p->effectivePickupDeadline($now);
+        $menit = $batasEfektif
+            ? max(0, intdiv($batasEfektif->timestamp - $now->timestamp, 60))
             : 0;
+        $stokAsli = max(0, (int) ($p->stock ?? $p->stok ?? 0));
+        $ratingProduk = $this->hitungRatingProduk($p);
+        $bukaEfektif = (bool) (($toko?->is_open ?? false) && ($toko?->verification_status === 'approved') && ($toko ? $this->tokoMasihBukaUntukOrder($toko, $now) : false));
 
         return (object) [
             'id'            => $p->id,
@@ -1176,7 +2480,7 @@ class CustomerController extends Controller
                 'nama'   => $toko?->name ?? 'Mitra Toko',
                 'alamat' => $toko?->address ?? '',
                 'foto'   => $toko?->photo_url,
-                'buka'   => (bool) (($toko?->is_open ?? false) && ($toko?->verification_status === 'approved')),
+                'buka'   => $bukaEfektif,
                 'ikon'   => '🏪',
             ],
             'kategori_slug' => $p->category,
@@ -1188,19 +2492,21 @@ class CustomerController extends Controller
             'persen'        => $p->discount_percentage,
             'harga_diskon'  => $p->surplus_price,
             'hemat'         => $p->original_price - $p->surplus_price,
-            'stok'          => $p->stock,
-            'stok_efektif'  => $menit > 0 ? $p->stock : 0,
-            'batas_ambil'   => $p->pickup_deadline,
+            'stok'          => $stokAsli,
+            'stok_efektif'  => $stokAsli,
+            'batas_ambil'   => $batasEfektif,
             'menit'         => $menit,
             'sisa_badge'    => $menit >= 60 ? 'Sisa '.intdiv($menit, 60).' Jam' : "Sisa {$menit} Mnt",
             'jarak_km'      => $jarakKm,
             'jarak_teks'    => $jarakKm !== null ? number_format($jarakKm, 1, ',', '.').' km' : null,
+            'rating'        => $ratingProduk->rata,
+            'jml_ulasan'    => $ratingProduk->jumlah,
         ];
     }
 
     private function kategoriDenganJumlah(): Collection
     {
-        $jumlah = Product::listed()->select('category', DB::raw('count(*) as total'))->groupBy('category')->pluck('total', 'category');
+        $jumlah = $this->produkTersediaSaatIni()->groupBy('category')->map->count();
 
         return collect(Product::CATEGORIES)->map(fn ($nama, $slug) => (object) [
             'slug'      => $slug,
@@ -1220,8 +2526,9 @@ class CustomerController extends Controller
 
         $ids = array_values(array_unique(array_map('intval', array_keys($cart))));
         $produk = Product::with('store')->whereIn('id', $ids)->get()->keyBy('id');
+        $waktuCek = Product::currentTime();
 
-        return collect($cart)->map(function ($qty, $id) use ($produk) {
+        return collect($cart)->map(function ($qty, $id) use ($produk, $waktuCek) {
             $idInt = (int) $id;
             $qtyInt = max(1, (int) $qty);
             $model = $produk->get($idInt);
@@ -1241,6 +2548,8 @@ class CustomerController extends Controller
                         'stok'         => 0,
                         'batas_ambil'  => null,
                         'toko'         => (object) ['nama' => 'Mitra Toko', 'buka' => false],
+                        'rating'       => null,
+                        'jml_ulasan'   => 0,
                     ],
                     'qty'                    => $qtyInt,
                     'subtotal'               => 0,
@@ -1254,7 +2563,8 @@ class CustomerController extends Controller
             $tokoSiap = $model->store
                 && $model->store->verification_status === 'approved'
                 && (bool) $model->store->is_open;
-            $waktuMasihAda = $model->pickup_deadline && $model->pickup_deadline->gt(now());
+            $waktuMasihAda = $this->tokoMasihBukaUntukOrder($model->store, $waktuCek)
+                && (($model->effectivePickupDeadline($waktuCek)?->gt($waktuCek)) ?? true);
             $stokCukup = (bool) $model->is_active && (int) $model->stock > 0 && $qtyInt <= (int) $model->stock;
 
             $tersedia = $tokoSiap && $waktuMasihAda && $stokCukup;
@@ -1262,11 +2572,11 @@ class CustomerController extends Controller
             $alasan = 'Produk tidak tersedia';
             if (! $tersedia) {
                 if (! $model->is_active || (int) $model->stock <= 0) {
-                    $alasan = 'Produk tidak tersedia (stok habis)';
+                    $alasan = 'Produk tidak tersedia (stok habis atau nonaktif)';
                 } elseif ($qtyInt > (int) $model->stock) {
                     $alasan = 'Produk tidak tersedia (stok tersisa '.(int) $model->stock.' porsi)';
                 } elseif (! $waktuMasihAda) {
-                    $alasan = 'Produk tidak tersedia (batas ambil terlewat)';
+                    $alasan = 'Produk tidak tersedia (batas jam operasional toko telah berakhir)';
                 } elseif (! $tokoSiap) {
                     $alasan = 'Produk tidak tersedia (toko tutup)';
                 }

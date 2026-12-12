@@ -8,6 +8,8 @@
         $label = 'mb-1.5 block text-sm font-medium text-stone-800';
         $bukaLagi = $errors->any() && old('_form') === 'produk';
         $modeEdit = old('_method') === 'PUT';
+        $waktuSekarang = \App\Models\Product::currentTime();
+        $defaultBatas = $waktuSekarang->copy()->setTime(21, 0)->format('Y-m-d\TH:i');
     @endphp
 
     <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
@@ -16,7 +18,7 @@
             <p class="text-sm text-stone-500">Perbarui stok sepanjang hari. Anda dapat menentukan diskon secara fleksibel mulai dari 0% hingga 100%.</p>
         </div>
         <button type="button" id="btn-tambah"
-                class="inline-flex min-h-11 items-center justify-center rounded-2xl bg-orange-600 px-6 py-2.5 font-medium text-white shadow-sm transition hover:bg-orange-700">
+                class="inline-flex min-h-9 shrink-0 items-center justify-center rounded-xl bg-orange-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-orange-700">
             + Tambah Paket Surplus
         </button>
     </div>
@@ -26,6 +28,7 @@
         @foreach ($produk as $p)
             @php
                 $status = ! $p->tayang ? ['Nonaktif', 'stone'] : ($p->stok === 0 ? ['Stok Habis', 'red'] : ['Tayang', 'emerald']);
+                $targetCountdown = $p->batas_efektif ?? $p->batas_ambil;
             @endphp
             <article class="flex flex-col rounded-3xl border border-stone-200 bg-white p-5 shadow-sm {{ $p->tayang ? '' : 'opacity-75' }}">
                 <div class="flex items-stretch gap-4">
@@ -64,8 +67,11 @@
                             </div>
 
                             <p class="mt-1.5 text-xs text-stone-600">
-                                Batas ambil {{ $p->batas_ambil->format('H:i') }} ·
-                                <span class="font-medium text-orange-600" data-countdown="{{ $p->batas_ambil->timestamp * 1000 }}">{{ $p->sisa_label }}</span>
+                                Batas ambil {{ $targetCountdown->format('H:i') }} ·
+                                <span class="font-medium {{ $targetCountdown->lte($waktuSekarang) ? 'text-red-600' : 'text-orange-600' }}"
+                                      data-countdown="{{ $targetCountdown->timestamp * 1000 }}">
+                                    {{ $p->sisa_label }}
+                                </span>
                             </p>
                         </div>
                     </div>
@@ -146,7 +152,7 @@
                     </div>
                     <div>
                         <label for="f-batas" class="{{ $label }}">Batas waktu ambil</label>
-                        <input id="f-batas" name="batas_ambil" type="datetime-local" required value="{{ old('batas_ambil', now()->setTime(21, 0)->format('Y-m-d\TH:i')) }}" class="{{ $input }}">
+                        <input id="f-batas" name="batas_ambil" type="datetime-local" required value="{{ old('batas_ambil', $defaultBatas) }}" class="{{ $input }}">
                     </div>
                 </div>
 
@@ -283,7 +289,7 @@
             $('f-kategori').value = p ? p.kategori : $('f-kategori').options[0].value;
             $('f-stok').value = p ? p.stok : 1;
             $('f-harga').value = p ? p.harga_normal : '';
-            $('f-batas').value = p ? p.batas_ambil : '{{ now()->setTime(21, 0)->format('Y-m-d\TH:i') }}';
+            $('f-batas').value = p ? p.batas_ambil : @json($defaultBatas);
             $('f-persen').value = p ? p.persen_diskon : 50;
             $('f-tayang').checked = p ? !!p.tayang : true;
             $('f-inginharga').value = '';
@@ -307,9 +313,24 @@
         @endif
 
         function perbaruiHitungMundur() {
+            const sekarangMs = Date.now();
             document.querySelectorAll('[data-countdown]').forEach((el) => {
-                const menit = Math.floor((parseInt(el.dataset.countdown, 10) - Date.now()) / 60000);
-                if (menit <= 0) { el.textContent = 'Waktu habis'; el.classList.replace('text-orange-600', 'text-red-600'); return; }
+                const targetMs = parseInt(el.dataset.countdown, 10);
+                if (isNaN(targetMs)) return;
+
+                const sisaDetik = Math.max(0, Math.floor((targetMs - sekarangMs) / 1000));
+                const menit = Math.floor(sisaDetik / 60);
+
+                if (sisaDetik <= 0 || menit <= 0) {
+                    el.textContent = 'Waktu habis';
+                    el.classList.remove('text-orange-600');
+                    el.classList.add('text-red-600');
+                    return;
+                }
+
+                el.classList.remove('text-red-600');
+                el.classList.add('text-orange-600');
+
                 const jam = Math.floor(menit / 60);
                 el.textContent = jam > 0 ? jam + ' j ' + (menit % 60) + ' m lagi' : menit + ' m lagi';
             });

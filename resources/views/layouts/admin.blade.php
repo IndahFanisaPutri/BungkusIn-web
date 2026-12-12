@@ -6,6 +6,9 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('title', 'Admin') — BungkusIn Admin</title>
 
+    <link rel="icon" type="image/svg+xml" href="{{ asset('favicon.svg') }}?v={{ file_exists(public_path('favicon.svg')) ? filemtime(public_path('favicon.svg')) : time() }}">
+    <link rel="shortcut icon" href="{{ asset('favicon.svg') }}?v={{ file_exists(public_path('favicon.svg')) ? filemtime(public_path('favicon.svg')) : time() }}">
+
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@400;500;700&display=swap" rel="stylesheet">
@@ -15,6 +18,8 @@
     <style>
         body { font-family: 'Roboto Condensed', ui-sans-serif, system-ui, sans-serif; }
     </style>
+
+    @stack('head')
 </head>
 <body class="min-h-screen bg-[#FAF8F5] text-stone-800 antialiased">
 
@@ -109,7 +114,7 @@
     <div class="lg:pl-64">
         <header class="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-stone-200 bg-white/90 px-4 backdrop-blur sm:px-6">
             <button id="sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Buka menu"
-                    class="grid h-10 w-10 place-items-center rounded-full border border-stone-200 text-stone-700 hover:border-orange-300 lg:hidden">
+                    class="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-stone-200 text-stone-700 hover:border-orange-300 lg:hidden">
                 <x-ikon nama="menu" class="h-5 w-5" />
             </button>
 

@@ -6,6 +6,9 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('title', 'Mitra') — BungkusIn Mitra</title>
 
+    <link rel="icon" type="image/svg+xml" href="{{ asset('favicon.svg') }}?v={{ file_exists(public_path('favicon.svg')) ? filemtime(public_path('favicon.svg')) : time() }}">
+    <link rel="shortcut icon" href="{{ asset('favicon.svg') }}?v={{ file_exists(public_path('favicon.svg')) ? filemtime(public_path('favicon.svg')) : time() }}">
+
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@400;500;700&display=swap" rel="stylesheet">
@@ -15,6 +18,8 @@
     <style>
         body { font-family: 'Roboto Condensed', ui-sans-serif, system-ui, sans-serif; }
     </style>
+
+    @stack('head')
 </head>
 <body class="min-h-screen bg-[#FAF8F5] text-stone-800 antialiased">
 
@@ -113,7 +118,12 @@
 
                     <span class="flex-1 truncate">{{ $item['label'] }}</span>
 
-                    @if (($item['badge'] ?? 0) > 0)
+                    @if ($item['route'] === 'mitra.pesanan.index')
+                        <span data-badge-perlu-diambil
+                              class="{{ ($item['badge'] ?? 0) > 0 ? '' : 'hidden' }} rounded-full px-2 py-0.5 text-xs font-bold {{ $aktif ? 'bg-white text-orange-600' : 'bg-orange-100 text-orange-700' }}">
+                            {{ $item['badge'] ?? 0 }}
+                        </span>
+                    @elseif (($item['badge'] ?? 0) > 0)
                         <span class="rounded-full px-2 py-0.5 text-xs font-bold {{ $aktif ? 'bg-white text-orange-600' : 'bg-orange-100 text-orange-700' }}">
                             {{ $item['badge'] }}
                         </span>
