@@ -289,9 +289,9 @@ class DashboardController extends RoutingController
         $product = $toko->products()->create([
             'category'            => $data['kategori'],
             'name'                => $data['nama'],
-            'original_price'      => $data['harga_normal'],
-            'discount_percentage' => $data['persen_diskon'],
-            'stock'               => $data['stok'],
+            'original_price'      => (int) $data['harga_normal'],
+            'discount_percentage' => (int) $data['persen_diskon'],
+            'stock'               => (int) $data['stok'],
             'pickup_deadline'     => $batasAmbil->toDateTimeString(),
             'photo'               => $foto,
             'is_active'           => $request->boolean('tayang'),
@@ -310,9 +310,9 @@ class DashboardController extends RoutingController
         $atribut = [
             'category'            => $data['kategori'],
             'name'                => $data['nama'],
-            'original_price'      => $data['harga_normal'],
-            'discount_percentage' => $data['persen_diskon'],
-            'stock'               => $data['stok'],
+            'original_price'      => (int) $data['harga_normal'],
+            'discount_percentage' => (int) $data['persen_diskon'],
+            'stock'               => (int) $data['stok'],
             'pickup_deadline'     => $batasAmbil->toDateTimeString(),
             'is_active'           => $request->boolean('tayang'),
         ];
