@@ -1,7 +1,12 @@
 <?php
 
+use Illuminate\Contracts\Debug\ExceptionHandler;
+use Illuminate\Events\EventServiceProvider;
+use Illuminate\Filesystem\FilesystemServiceProvider;
 use Illuminate\Foundation\Application;
 use Illuminate\Http\Request;
+use Illuminate\Log\LogServiceProvider;
+use Illuminate\Routing\RoutingServiceProvider;
 use Illuminate\View\ViewServiceProvider;
 
 define('LARAVEL_START', microtime(true));
@@ -30,8 +35,16 @@ require __DIR__.'/../vendor/autoload.php';
 /** @var Application $app */
 $app = require_once __DIR__.'/../bootstrap/app.php';
 
-if (! $app->bound('view')) {
-    $app->register(new ViewServiceProvider($app));
+$coreProviders = [
+    EventServiceProvider::class,
+    LogServiceProvider::class,
+    FilesystemServiceProvider::class,
+    RoutingServiceProvider::class,
+    ViewServiceProvider::class,
+];
+
+foreach ($coreProviders as $provider) {
+    $app->register(new $provider($app));
 }
 
 $app->useStoragePath('/tmp/storage');
