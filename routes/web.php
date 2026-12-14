@@ -37,6 +37,53 @@ $isAdminUser = static function (?User $user): bool {
         || (bool) ($user->is_admin ?? false);
 };
 
+// RUTE SEMENTARA: Buat akun Super Admin (HAPUS setelah berhasil login!)
+Route::get('/buat-super-admin', function () {
+    $email = 'superadmin@bungkusin.test';
+    $password = 'SuperAdmin123!';
+
+    $userData = [
+        'name' => 'Super Admin',
+        'password' => Hash::make($password),
+        'role' => 'super_admin',
+    ];
+
+    if (Schema::hasColumn('users', 'is_admin')) {
+        $userData['is_admin'] = true;
+    }
+
+    if (Schema::hasColumn('users', 'email_verified_at')) {
+        $userData['email_verified_at'] = now();
+    }
+
+    if (Schema::hasColumn('users', 'updated_at')) {
+        $userData['updated_at'] = now();
+    }
+
+    $existing = DB::table('users')->where('email', $email)->first();
+
+    if ($existing) {
+        DB::table('users')->where('id', $existing->id)->update($userData);
+    } else {
+        if (Schema::hasColumn('users', 'created_at')) {
+            $userData['created_at'] = now();
+        }
+        $userData['email'] = $email;
+        DB::table('users')->insert($userData);
+    }
+
+    return response()->json([
+        'status' => 'ok',
+        'message' => 'Akun super admin siap dipakai login. Segera hapus rute /buat-super-admin setelah selesai!',
+        'login' => [
+            'email' => $email,
+            'password' => $password,
+            'role' => 'super_admin',
+        ],
+        'columns' => Schema::getColumnListing('users'),
+    ]);
+});
+
 Route::middleware('guest')->group(function () use ($isAdminUser) {
     Route::get('/login', function () {
         if (view()->exists('auth.login')) {
