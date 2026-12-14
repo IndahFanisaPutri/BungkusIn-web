@@ -1,6 +1,5 @@
 <?php
 
-use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Events\EventServiceProvider;
 use Illuminate\Filesystem\FilesystemServiceProvider;
 use Illuminate\Foundation\Application;
@@ -35,6 +34,9 @@ require __DIR__.'/../vendor/autoload.php';
 /** @var Application $app */
 $app = require_once __DIR__.'/../bootstrap/app.php';
 
+$app->useBootstrapPath('/tmp/bootstrap/cache');
+$app->useStoragePath('/tmp/storage');
+
 $coreProviders = [
     EventServiceProvider::class,
     LogServiceProvider::class,
@@ -46,8 +48,6 @@ $coreProviders = [
 foreach ($coreProviders as $provider) {
     $app->register(new $provider($app));
 }
-
-$app->useStoragePath('/tmp/storage');
 
 try {
     $app->handleRequest(Request::capture());
