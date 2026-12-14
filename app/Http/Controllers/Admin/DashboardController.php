@@ -85,12 +85,8 @@ class DashboardController extends RoutingController
     public function index(): ViewContract
     {
         $porsi         = (int) Product::listed()->sum('stock');
-        $gmv           = Schema::hasTable('orders')
-            ? (int) Order::where('payment_status', 'paid')->sum('total_amount')
-            : 0;
-        $orderDibayar  = Schema::hasTable('orders')
-            ? Order::where('payment_status', 'paid')->count()
-            : 0;
+        $gmv           = $this->hitungGmvDibayar();
+        $orderDibayar  = $this->hitungOrderDibayar();
 
         $mitraAktif    = Store::where('verification_status', 'approved')->count();
         $mitraMenunggu = Store::where('verification_status', 'pending')->count();
@@ -136,6 +132,10 @@ class DashboardController extends RoutingController
             ->get()
             ->map(fn (Store $s) => $this->tampilToko($s));
 
+        $orderTotalCol = $this->kolomTotalOrder();
+        $orderStatusCol = $this->kolomStatusPembayaranOrder();
+        $orderFulfillmentCol = $this->kolomFulfillmentOrder();
+
         $transaksiLive = Schema::hasTable('orders')
             ? Order::with(['customer:id,name', 'store:id,name'])
                 ->latest()
@@ -144,16 +144,21 @@ class DashboardController extends RoutingController
                 ->map(fn (Order $o) => (object) [
                     'id'                 => $o->id,
                     'kode'               => $o->order_code ?? ('BGK-'.$o->id),
-                    'pembeli'            => $o->customer?->name ?? 'Pembeli',
+                    'pembeli'            => $o->customer?->name ?? ($o->customer_name ?? 'Pembeli'),
                     'toko'               => $o->store?->name ?? 'Toko Mitra',
-                    'total'              => (int) $o->total_amount,
-                    'payment_status'     => $o->payment_status ?? 'pending',
-                    'fulfillment_status' => $o->fulfillment_status ?? 'pending',
+                    'total'              => $orderTotalCol ? (int) ($o->{$orderTotalCol} ?? 0) : 0,
+                    'payment_status'     => $orderStatusCol ? (string) ($o->{$orderStatusCol} ?? 'pending') : 'pending',
+                    'fulfillment_status' => $orderFulfillmentCol ? (string) ($o->{$orderFulfillmentCol} ?? 'pending') : 'pending',
                     'waktu'              => $o->created_at,
                 ])
             : collect();
 
-        $antreanPayout = Schema::hasTable('payouts')
+        $payoutAmountCol = $this->kolomJumlahPayout();
+        $payoutCommissionCol = Schema::hasTable('payouts') && Schema::hasColumn('payouts', 'commission_deducted')
+            ? 'commission_deducted'
+            : null;
+
+        $antreanPayout = Schema::hasTable('payouts') && Schema::hasColumn('payouts', 'status')
             ? Payout::with('store:id,name')
                 ->where('status', 'pending')
                 ->latest()
@@ -162,8 +167,8 @@ class DashboardController extends RoutingController
                 ->map(fn (Payout $p) => (object) [
                     'id'       => $p->id,
                     'toko'     => $p->store?->name ?? 'Toko Mitra',
-                    'jumlah'   => (int) $p->amount,
-                    'komisi'   => (int) ($p->commission_deducted ?? 0),
+                    'jumlah'   => $payoutAmountCol ? (int) ($p->{$payoutAmountCol} ?? 0) : 0,
+                    'komisi'   => $payoutCommissionCol ? (int) ($p->{$payoutCommissionCol} ?? 0) : 0,
                     'diajukan' => $p->created_at,
                 ])
             : collect();
@@ -377,9 +382,10 @@ class DashboardController extends RoutingController
 
         $payout->update(['status' => $data['status']]);
         $namaToko = $payout->store?->name ?? 'Mitra';
+        $jumlah = (int) ($payout->amount ?? $payout->total_amount ?? 0);
 
         return back()->with('success', $data['status'] === 'approved'
-            ? "Pencairan dana sebesar Rp ".number_format((float) $payout->amount, 0, ',', '.')." untuk {$namaToko} telah disetujui."
+            ? "Pencairan dana sebesar Rp ".number_format((float) $jumlah, 0, ',', '.')." untuk {$namaToko} telah disetujui."
             : "Pengajuan pencairan dana dari {$namaToko} ditolak.");
     }
 
@@ -389,11 +395,15 @@ class DashboardController extends RoutingController
 
     public function users(Request $request): ViewContract
     {
-        $semua = User::with('store')->latest()->get()->map(function (User $u) {
-            $peranUi = match ($u->role) {
-                'admin'             => 'admin',
-                'merchant', 'mitra' => 'mitra',
-                default             => 'buyer',
+        $customerCol = Schema::hasTable('orders') && Schema::hasColumn('orders', 'customer_id')
+            ? 'customer_id'
+            : (Schema::hasTable('orders') && Schema::hasColumn('orders', 'user_id') ? 'user_id' : null);
+
+        $semua = User::with('store')->latest()->get()->map(function (User $u) use ($customerCol) {
+            $peranUi = match (strtolower((string) $u->role)) {
+                'admin', 'super_admin', 'superadmin' => 'admin',
+                'merchant', 'mitra'                  => 'mitra',
+                default                              => 'buyer',
             };
 
             $statusUi = 'aktif';
@@ -409,8 +419,8 @@ class DashboardController extends RoutingController
                     $statusUi = 'menunggu';
                 }
             } else {
-                $jumlahOrder = Schema::hasTable('orders')
-                    ? DB::table('orders')->where('customer_id', $u->id)->count()
+                $jumlahOrder = (Schema::hasTable('orders') && $customerCol)
+                    ? DB::table('orders')->where($customerCol, $u->id)->count()
                     : 0;
                 $info = $jumlahOrder.' pesanan';
             }
@@ -451,18 +461,23 @@ class DashboardController extends RoutingController
         $semua = collect();
 
         if (Schema::hasTable('orders')) {
+            $totalCol = $this->kolomTotalOrder();
+            $payCol = $this->kolomStatusPembayaranOrder();
+            $fulfillCol = $this->kolomFulfillmentOrder();
+
             $semua = Order::with(['customer:id,name', 'store:id,name'])
                 ->latest()
                 ->get()
-                ->map(function (Order $o) {
-                    $statusBayar = match ($o->payment_status ?? 'pending') {
-                        'paid', 'settlement' => 'settlement',
-                        'expired', 'expire'  => 'expire',
-                        'failed', 'deny'     => 'deny',
-                        default              => 'pending',
+                ->map(function (Order $o) use ($totalCol, $payCol, $fulfillCol) {
+                    $rawBayar = strtolower((string) ($payCol ? ($o->{$payCol} ?? 'pending') : 'pending'));
+                    $statusBayar = match ($rawBayar) {
+                        'paid', 'settlement', 'success', 'completed' => 'settlement',
+                        'expired', 'expire'                          => 'expire',
+                        'failed', 'deny', 'cancel', 'cancelled'      => 'deny',
+                        default                                      => 'pending',
                     };
 
-                    $rawPesanan = strtolower((string) ($o->fulfillment_status ?? $o->status ?? 'menunggu_pembayaran'));
+                    $rawPesanan = strtolower((string) ($fulfillCol ? ($o->{$fulfillCol} ?? 'menunggu_pembayaran') : 'menunggu_pembayaran'));
                     $statusPesanan = match ($rawPesanan) {
                         'pending', 'unpaid', 'menunggu_pembayaran' => 'menunggu_pembayaran',
                         'ready', 'ready_for_pickup', 'siap_diambil', 'paid' => 'siap_diambil',
@@ -477,7 +492,7 @@ class DashboardController extends RoutingController
                         'midtrans_id'    => $o->midtrans_transaction_id ?: '-',
                         'pembeli'        => $o->customer_name ?: ($o->customer?->name ?? 'Pembeli'),
                         'toko'           => $o->store?->name ?? 'Toko Mitra',
-                        'total'          => (int) ($o->total_amount ?? 0),
+                        'total'          => $totalCol ? (int) ($o->{$totalCol} ?? 0) : 0,
                         'metode'         => $o->payment_method ?: 'Midtrans',
                         'status_bayar'   => $statusBayar,
                         'tiket'          => $o->order_code ?? null,
@@ -508,26 +523,21 @@ class DashboardController extends RoutingController
             ? (float) (DB::table('settings')->where('key', 'komisi_platform')->value('value') ?? 10)
             : 10;
 
-        $totalGmv     = Schema::hasTable('orders')
-            ? (int) Order::whereIn('payment_status', ['paid', 'settlement'])->sum('total_amount')
-            : 0;
-
-        $gmvBulanIni  = Schema::hasTable('orders')
-            ? (int) Order::whereIn('payment_status', ['paid', 'settlement'])
-                ->whereMonth('created_at', now()->month)
-                ->whereYear('created_at', now()->year)
-                ->sum('total_amount')
-            : 0;
+        $totalGmv    = $this->hitungGmvDibayar();
+        $gmvBulanIni = $this->hitungGmvDibayar(true);
 
         $withdraw = collect();
         $totalDicairkan = 0;
 
         if (Schema::hasTable('payouts')) {
+            $amountCol = $this->kolomJumlahPayout();
+            $hasStatus = Schema::hasColumn('payouts', 'status');
+
             $withdraw = Payout::with('store:id,name')
                 ->latest()
                 ->get()
-                ->map(function (Payout $p) {
-                    $statusUi = match ($p->status ?? 'pending') {
+                ->map(function (Payout $p) use ($amountCol, $hasStatus) {
+                    $statusUi = match (strtolower((string) ($hasStatus ? ($p->status ?? 'pending') : 'pending'))) {
                         'approved', 'paid', 'completed' => 'disetujui',
                         'rejected'                      => 'ditolak',
                         default                         => 'menunggu',
@@ -538,7 +548,7 @@ class DashboardController extends RoutingController
                         'mitra'    => $p->store?->name ?? 'Mitra',
                         'bank'     => 'Transfer Bank',
                         'rekening' => '-',
-                        'jumlah'   => (int) ($p->amount ?? 0),
+                        'jumlah'   => $amountCol ? (int) ($p->{$amountCol} ?? 0) : 0,
                         'diajukan' => $p->created_at,
                         'status'   => $statusUi,
                     ];
@@ -601,6 +611,108 @@ class DashboardController extends RoutingController
     /* ======================================================================
      |  PEMBANTU
      * ====================================================================*/
+
+    private function kolomTotalOrder(): ?string
+    {
+        if (! Schema::hasTable('orders')) {
+            return null;
+        }
+
+        foreach (['total_amount', 'grand_total', 'total', 'amount'] as $col) {
+            if (Schema::hasColumn('orders', $col)) {
+                return $col;
+            }
+        }
+
+        return null;
+    }
+
+    private function kolomStatusPembayaranOrder(): ?string
+    {
+        if (! Schema::hasTable('orders')) {
+            return null;
+        }
+
+        foreach (['payment_status', 'status'] as $col) {
+            if (Schema::hasColumn('orders', $col)) {
+                return $col;
+            }
+        }
+
+        return null;
+    }
+
+    private function kolomFulfillmentOrder(): ?string
+    {
+        if (! Schema::hasTable('orders')) {
+            return null;
+        }
+
+        foreach (['fulfillment_status', 'order_status', 'status'] as $col) {
+            if (Schema::hasColumn('orders', $col)) {
+                return $col;
+            }
+        }
+
+        return null;
+    }
+
+    private function kolomJumlahPayout(): ?string
+    {
+        if (! Schema::hasTable('payouts')) {
+            return null;
+        }
+
+        foreach (['amount', 'total_amount', 'nominal'] as $col) {
+            if (Schema::hasColumn('payouts', $col)) {
+                return $col;
+            }
+        }
+
+        return null;
+    }
+
+    private function queryOrderDibayar()
+    {
+        $query = Order::query();
+        $statusCol = $this->kolomStatusPembayaranOrder();
+
+        if ($statusCol) {
+            $query->whereIn($statusCol, ['paid', 'settlement', 'success', 'completed']);
+        }
+
+        return $query;
+    }
+
+    private function hitungGmvDibayar(bool $bulanIniSaja = false): int
+    {
+        if (! Schema::hasTable('orders')) {
+            return 0;
+        }
+
+        $totalCol = $this->kolomTotalOrder();
+        if (! $totalCol) {
+            return 0;
+        }
+
+        $query = $this->queryOrderDibayar();
+
+        if ($bulanIniSaja && Schema::hasColumn('orders', 'created_at')) {
+            $query->whereMonth('created_at', now()->month)
+                ->whereYear('created_at', now()->year);
+        }
+
+        return (int) $query->sum($totalCol);
+    }
+
+    private function hitungOrderDibayar(): int
+    {
+        if (! Schema::hasTable('orders')) {
+            return 0;
+        }
+
+        return (int) $this->queryOrderDibayar()->count();
+    }
 
     private function tampilToko(Store $s): object
     {
