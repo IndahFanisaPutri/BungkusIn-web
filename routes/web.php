@@ -37,6 +37,37 @@ $isAdminUser = static function (?User $user): bool {
         || (bool) ($user->is_admin ?? false);
 };
 
+// RUTE SEMENTARA: Perbaiki check constraint products_discount_range di MySQL (HAPUS setelah selesai!)
+Route::get('/perbaiki-constraint-diskon', function () {
+    try {
+        $createSebelum = DB::selectOne('SHOW CREATE TABLE `products`');
+        $ddlSebelum = $createSebelum->{'Create Table'} ?? '';
+
+        try {
+            DB::statement('ALTER TABLE `products` DROP CHECK `products_discount_range`');
+        } catch (\Throwable $e) {
+            // Lanjutkan jika nama constraint berbeda atau sudah tidak ada
+        }
+
+        DB::statement('ALTER TABLE `products` ADD CONSTRAINT `products_discount_range` CHECK (`discount_percentage` BETWEEN 1 AND 99)');
+
+        $createSesudah = DB::selectOne('SHOW CREATE TABLE `products`');
+        $ddlSesudah = $createSesudah->{'Create Table'} ?? '';
+
+        return response()->json([
+            'status'      => 'success',
+            'message'     => 'Check constraint products_discount_range berhasil diperbarui menjadi 1 - 99.',
+            'ddl_sebelum' => $ddlSebelum,
+            'ddl_sesudah' => $ddlSesudah,
+        ]);
+    } catch (\Throwable $e) {
+        return response()->json([
+            'status'  => 'error',
+            'message' => $e->getMessage(),
+        ], 500);
+    }
+});
+
 // RUTE SEMENTARA: Cek tipe kolom role & buat akun Super Admin (HAPUS setelah selesai!)
 Route::get('/buat-super-admin', function () {
     $email = 'superadmin@bungkusin.test';
