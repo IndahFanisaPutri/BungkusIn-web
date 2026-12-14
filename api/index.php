@@ -34,7 +34,7 @@ require __DIR__.'/../vendor/autoload.php';
 /** @var Application $app */
 $app = require_once __DIR__.'/../bootstrap/app.php';
 
-$app->useBootstrapPath('/tmp/bootstrap/cache');
+$app->useBootstrapPath('/tmp/bootstrap');
 $app->useStoragePath('/tmp/storage');
 
 $coreProviders = [
