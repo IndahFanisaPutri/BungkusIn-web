@@ -17,8 +17,13 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        if (! $this->app->bound('view')) {
+            $this->app->register(ViewServiceProvider::class);
+        }
+
         if ($this->app->environment('production')) {
             URL::forceScheme('https');
         }
     }
 }
+
