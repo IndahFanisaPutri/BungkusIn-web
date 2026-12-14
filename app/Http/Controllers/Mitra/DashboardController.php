@@ -709,13 +709,23 @@ class DashboardController extends RoutingController
         return $validator->validate();
     }
 
+    private function minDiscount(): int
+    {
+        return min(1, (int) Product::MIN_DISCOUNT);
+    }
+
+    private function maxDiscount(): int
+    {
+        return max($this->minDiscount(), (int) Product::MAX_DISCOUNT);
+    }
+
     private function rulesProduk(): array
     {
         return [
             'nama'          => ['required', 'string', 'max:80'],
             'kategori'      => ['required', Rule::in(array_keys(Product::CATEGORIES))],
             'harga_normal'  => ['required', 'integer', 'min:5000', 'max:1000000'],
-            'persen_diskon' => ['required', 'integer', 'between:'.Product::MIN_DISCOUNT.','.Product::MAX_DISCOUNT],
+            'persen_diskon' => ['required', 'integer', 'between:'.$this->minDiscount().','.$this->maxDiscount()],
             'stok'          => ['required', 'integer', 'min:0', 'max:500'],
             'batas_ambil'   => ['required', 'date_format:Y-m-d\TH:i'],
             'tayang'        => ['nullable', 'boolean'],
@@ -726,7 +736,7 @@ class DashboardController extends RoutingController
     private function pesanProduk(): array
     {
         return [
-            'persen_diskon.between'   => 'Diskon harus berada di rentang '.Product::MIN_DISCOUNT.'% – '.Product::MAX_DISCOUNT.'%.',
+            'persen_diskon.between'   => 'Diskon harus berada di rentang '.$this->minDiscount().'% – '.$this->maxDiscount().'%.',
             'batas_ambil.after'       => 'Batas waktu ambil harus setelah waktu sekarang.',
             'batas_ambil.date_format' => 'Format batas waktu ambil tidak valid.',
             'foto.max'                => 'Ukuran foto maksimal 2 MB.',
