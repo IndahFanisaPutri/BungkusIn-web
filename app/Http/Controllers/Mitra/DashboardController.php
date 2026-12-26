@@ -183,7 +183,81 @@ class DashboardController extends RoutingController
         Storage::disk('public')->delete($product->photo);
     }
 
-    // Pertahankan seluruh method lain (syncDashboard, produk, pesanan, keuangan,
-    // ulasan, profil, toggleToko, produkDestroy, produkStok, produkTayang, aksi, dll.)
-    // sama seperti versi sebelumnya.
+    private function tokoSaya(Request $request): Store
+    {
+        $user = $request->user() ?? auth()->user();
+        $store = $user?->store;
+
+        if ($store) {
+            return $store;
+        }
+
+        if ($user && Schema::hasTable('stores')) {
+            return Store::firstOrCreate(
+                ['user_id' => $user->id],
+                [
+                    'name'    => $user->name ? "Toko {$user->name}" : 'Toko Anda',
+                    'is_open' => true,
+                ]
+            );
+        }
+
+        abort(403, 'Akun mitra belum memiliki toko.');
+    }
+
+    private function dataPesanan(?Store $toko): Collection
+    {
+        if (! $toko || ! Schema::hasTable('orders')) {
+            return collect();
+        }
+
+        return Order::query()
+            ->where('store_id', $toko->id)
+            ->latest()
+            ->get()
+            ->map(function ($order) {
+                $statusBayar = strtolower((string) ($order->payment_status ?? $order->status ?? 'pending'));
+                $bayar = in_array($statusBayar, ['settlement', 'capture', 'paid', 'lunas', 'success'], true)
+                    ? 'settlement'
+                    : $statusBayar;
+
+                return [
+                    'id'           => $order->id,
+                    'tanggal'      => $order->created_at,
+                    'total'        => (float) ($order->total_price ?? $order->total_amount ?? $order->grand_total ?? 0),
+                    'bayar'        => $bayar,
+                    'status_ambil' => (string) ($order->pickup_status ?? 'menunggu'),
+                ];
+            });
+    }
+
+    private function validasiInputProduk(Request $request): array
+    {
+        return $request->validate([
+            'kategori'      => ['required', 'string', Rule::in(array_keys(Product::CATEGORIES))],
+            'nama'          => ['required', 'string', 'max:80'],
+            'harga_normal'  => ['required', 'integer', 'min:1000'],
+            'persen_diskon' => ['required', 'integer', 'min:'.Product::MIN_DISCOUNT, 'max:'.Product::MAX_DISCOUNT],
+            'stok'          => ['required', 'integer', 'min:0', 'max:500'],
+            'batas_ambil'   => ['required', 'date'],
+            'foto'          => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
+            'tayang'        => ['nullable'],
+        ]);
+    }
+
+    private function parseBatasAmbil(string $value): Carbon
+    {
+        $tz = config('app.timezone') ?: 'Asia/Jakarta';
+
+        return Carbon::parse($value, $tz)->setTimezone($tz);
+    }
+
+    private function pastikanMilik(Request $request, Product $product): void
+    {
+        $toko = $this->tokoSaya($request);
+
+        if ((int) $product->store_id !== (int) $toko->id) {
+            abort(403, 'Produk ini bukan milik toko Anda.');
+        }
+    }
 }
