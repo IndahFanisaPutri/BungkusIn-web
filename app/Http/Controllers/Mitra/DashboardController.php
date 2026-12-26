@@ -49,6 +49,43 @@ class DashboardController extends RoutingController
         });
     }
 
+    public function index(Request $request): ViewContract|RedirectResponse
+    {
+        $toko = $this->tokoSaya($request);
+        $pesanan = $this->dataPesanan($toko);
+        $produk = $toko->products()->latest()->get();
+
+        $totalProduk = $produk->count();
+        $stokTersedia = (int) $produk->sum('stock');
+        $pesananHariIni = $pesanan->filter(function ($item) {
+            $tgl = $item['tanggal'] ?? null;
+            if (! $tgl) {
+                return false;
+            }
+
+            return Carbon::parse($tgl, config('app.timezone') ?: 'Asia/Jakarta')->isToday();
+        })->count();
+
+        $pendapatanKotor = (float) $pesanan
+            ->where('bayar', 'settlement')
+            ->sum(fn ($item) => (float) ($item['total'] ?? 0));
+
+        $komisi = $pendapatanKotor * (self::KOMISI_PERSEN / 100);
+        $pendapatanBersih = max(0, $pendapatanKotor - $komisi);
+
+        return view('mitra.dashboard', [
+            'toko'             => $toko,
+            'produk'           => $produk,
+            'pesanan'          => $pesanan,
+            'totalProduk'      => $totalProduk,
+            'stokTersedia'     => $stokTersedia,
+            'pesananHariIni'   => $pesananHariIni,
+            'pendapatanKotor'  => $pendapatanKotor,
+            'komisi'           => $komisi,
+            'pendapatanBersih' => $pendapatanBersih,
+        ]);
+    }
+
     public function produkStore(Request $request): RedirectResponse
     {
         $toko = $this->tokoSaya($request);
@@ -146,7 +183,7 @@ class DashboardController extends RoutingController
         Storage::disk('public')->delete($product->photo);
     }
 
-    // Pertahankan seluruh method lain (index, syncDashboard, produk, pesanan, keuangan,
+    // Pertahankan seluruh method lain (syncDashboard, produk, pesanan, keuangan,
     // ulasan, profil, toggleToko, produkDestroy, produkStok, produkTayang, aksi, dll.)
     // sama seperti versi sebelumnya.
 }
