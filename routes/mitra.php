@@ -13,6 +13,9 @@ Route::middleware(['auth', 'mitra'])->prefix('mitra')->name('mitra.')->group(fun
     Route::redirect('/', '/mitra/dashboard');
 
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+    Route::get('/dashboard/index', [DashboardController::class, 'index'])->name('dashboard.index');
+    Route::get('/dashboard/sync', [DashboardController::class, 'syncDashboard'])->name('dashboard.sync');
+
     Route::get('/produk', [DashboardController::class, 'produk'])->name('produk.index');
     Route::get('/pesanan', [DashboardController::class, 'pesanan'])->name('pesanan.index');
     Route::get('/keuangan', [DashboardController::class, 'keuangan'])->name('keuangan.index');
@@ -21,6 +24,7 @@ Route::middleware(['auth', 'mitra'])->prefix('mitra')->name('mitra.')->group(fun
 
     // ---- Aksi NYATA (database) ----
     Route::post('/toko/status', [DashboardController::class, 'toggleToko'])->name('toko.status');
+    Route::post('/toko/toggle', [DashboardController::class, 'toggleToko'])->name('toko.toggle');
     Route::post('/produk', [DashboardController::class, 'produkStore'])->name('produk.store');
     Route::put('/produk/{product}', [DashboardController::class, 'produkUpdate'])->name('produk.update');
     Route::delete('/produk/{product}', [DashboardController::class, 'produkDestroy'])->name('produk.destroy');
