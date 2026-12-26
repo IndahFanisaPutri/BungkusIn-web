@@ -1,6 +1,5 @@
 <?php
 
-use App\Http\Controllers\Mitra\DashboardController;
 use App\Models\Store;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -13,6 +12,10 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 require __DIR__.'/customer.php';
+
+if (file_exists(__DIR__.'/mitra.php')) {
+    require __DIR__.'/mitra.php';
+}
 
 if (file_exists(__DIR__.'/admin.php')) {
     require __DIR__.'/admin.php';
@@ -207,23 +210,3 @@ Route::post('/logout', function (Request $request) {
 
     return redirect('/');
 })->middleware('auth')->name('logout');
-
-Route::middleware(['auth'])->prefix('mitra')->name('mitra.')->group(function () {
-    Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
-    Route::get('/dashboard/index', [DashboardController::class, 'index'])->name('dashboard.index');
-    Route::get('/dashboard/sync', [DashboardController::class, 'syncDashboard'])->name('dashboard.sync');
-    Route::post('/toko/toggle', [DashboardController::class, 'toggleToko'])->name('toko.toggle');
-
-    Route::get('/produk', [DashboardController::class, 'produk'])->name('produk.index');
-    Route::post('/produk', [DashboardController::class, 'produkStore'])->name('produk.store');
-    Route::put('/produk/{product}', [DashboardController::class, 'produkUpdate'])->name('produk.update');
-    Route::delete('/produk/{product}', [DashboardController::class, 'produkDestroy'])->name('produk.destroy');
-    Route::patch('/produk/{product}/stok', [DashboardController::class, 'produkStok'])->name('produk.stok');
-    Route::patch('/produk/{product}/tayang', [DashboardController::class, 'produkTayang'])->name('produk.tayang');
-
-    Route::get('/pesanan', [DashboardController::class, 'pesanan'])->name('pesanan.index');
-    Route::get('/keuangan', [DashboardController::class, 'keuangan'])->name('keuangan.index');
-    Route::get('/ulasan', [DashboardController::class, 'ulasan'])->name('ulasan.index');
-    Route::get('/profil', [DashboardController::class, 'profil'])->name('profil.index');
-    Route::post('/aksi', [DashboardController::class, 'aksi'])->name('aksi');
-});
