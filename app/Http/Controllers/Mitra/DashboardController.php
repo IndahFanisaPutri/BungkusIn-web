@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Mitra;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
@@ -410,20 +411,7 @@ class DashboardController
             $stok = (int) ($p->stok ?? $p->stock ?? 0);
 
             $fotoRaw = $p->foto ?? $p->photo ?? $p->image ?? $p->thumbnail ?? null;
-            $foto = null;
-            if (! empty($fotoRaw)) {
-                $fotoStr = trim((string) $fotoRaw);
-                if (str_starts_with($fotoStr, 'http://') || str_starts_with($fotoStr, 'https://')) {
-                    $foto = $fotoStr;
-                } else {
-                    $clean = ltrim($fotoStr, '/');
-                    if (str_starts_with($clean, 'storage/') || str_starts_with($clean, 'images/') || str_starts_with($clean, 'img/')) {
-                        $foto = asset($clean);
-                    } else {
-                        $foto = asset('storage/' . $clean);
-                    }
-                }
-            }
+            $foto = $this->resolveFotoProduk($fotoRaw);
 
             $batasRaw = $p->batas_ambil ?? $p->pickup_end ?? ($toko->pickup_end ?? ($toko->pickup_akhir ?? '21:00'));
             $batasAmbil = $this->parseBatasCarbon($batasRaw, $now);
@@ -524,6 +512,76 @@ class DashboardController
         ]);
     }
 
+    private function resolveFotoProduk($fotoRaw): ?string
+    {
+        if (empty($fotoRaw)) {
+            return null;
+        }
+
+        $foto = trim((string) $fotoRaw);
+
+        if (str_starts_with($foto, 'data:image/')) {
+            return $foto;
+        }
+
+        if (preg_match('#^https?://#i', $foto)) {
+            return $foto;
+        }
+
+        $clean = ltrim(str_replace('\\', '/', $foto), '/');
+        if (str_starts_with($clean, 'public/')) {
+            $clean = substr($clean, 7);
+        }
+
+        if (str_starts_with($clean, 'storage/') || str_starts_with($clean, 'images/') || str_starts_with($clean, 'img/')) {
+            return '/' . $clean;
+        }
+
+        return '/storage/' . $clean;
+    }
+
+    private function uploadFotoProduk(Request $request, ?string $oldFoto = null): ?string
+    {
+        if (! $request->hasFile('foto')) {
+            return $oldFoto;
+        }
+
+        $file = $request->file('foto');
+        if (! $file->isValid()) {
+            return $oldFoto;
+        }
+
+        $cloudName = env('CLOUDINARY_CLOUD_NAME');
+        $uploadPreset = env('CLOUDINARY_UPLOAD_PRESET');
+        if ($cloudName && $uploadPreset) {
+            try {
+                $response = Http::timeout(20)
+                    ->attach('file', file_get_contents($file->getRealPath()), $file->getClientOriginalName())
+                    ->post("https://api.cloudinary.com/v1_1/{$cloudName}/image/upload", [
+                        'upload_preset' => $uploadPreset,
+                        'folder' => 'bungkusin/products',
+                    ]);
+
+                if ($response->successful()) {
+                    $url = $response->json('secure_url');
+                    if (is_string($url) && $url !== '') {
+                        return $url;
+                    }
+                }
+            } catch (\Throwable) {
+                // fallback ke base64 jika Cloudinary gagal
+            }
+        }
+
+        $mime = $file->getMimeType() ?: 'image/jpeg';
+        $bytes = @file_get_contents($file->getRealPath());
+        if ($bytes !== false && strlen($bytes) <= 1_500_000) {
+            return 'data:' . $mime . ';base64,' . base64_encode($bytes);
+        }
+
+        return $oldFoto;
+    }
+
     private function parseBatasCarbon($value, Carbon $reference): Carbon
     {
         if ($value instanceof Carbon) {
@@ -553,6 +611,65 @@ class DashboardController
 
     public function produkStore(Request $request)
     {
+        $validated = $request->validate([
+            'nama' => ['required', 'string', 'max:80'],
+            'kategori' => ['nullable', 'string', 'max:80'],
+            'stok' => ['required', 'integer', 'min:0', 'max:500'],
+            'harga_normal' => ['required', 'numeric', 'min:0'],
+            'persen_diskon' => ['nullable', 'integer', 'min:0', 'max:100'],
+            'batas_ambil' => ['nullable', 'date'],
+            'tayang' => ['nullable'],
+            'foto' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
+        ]);
+
+        if (! Schema::hasTable('products')) {
+            return back()->with('error', 'Tabel produk belum tersedia.');
+        }
+
+        $toko = $this->resolveToko($request);
+        $hargaNormal = (int) $validated['harga_normal'];
+        $persen = (int) ($validated['persen_diskon'] ?? 0);
+        $hargaDiskon = (int) max(0, round(($hargaNormal * (100 - $persen) / 100) / 100) * 100);
+        $fotoValue = $this->uploadFotoProduk($request);
+
+        $insert = [];
+        $candidates = [
+            'store_id' => $toko->id ?? null,
+            'name' => $validated['nama'],
+            'nama' => $validated['nama'],
+            'category' => $validated['kategori'] ?? null,
+            'kategori' => $validated['kategori'] ?? null,
+            'stock' => (int) $validated['stok'],
+            'stok' => (int) $validated['stok'],
+            'price' => $hargaDiskon,
+            'harga' => $hargaDiskon,
+            'original_price' => $hargaNormal,
+            'harga_normal' => $hargaNormal,
+            'discount_price' => $hargaDiskon,
+            'harga_diskon' => $hargaDiskon,
+            'discount_percent' => $persen,
+            'persen_diskon' => $persen,
+            'photo' => $fotoValue,
+            'foto' => $fotoValue,
+            'image' => $fotoValue,
+            'batas_ambil' => $validated['batas_ambil'] ?? null,
+            'pickup_end' => $validated['batas_ambil'] ?? null,
+            'is_published' => $request->boolean('tayang', true),
+            'tayang' => $request->boolean('tayang', true),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ];
+
+        foreach ($candidates as $col => $val) {
+            if ($val !== null && Schema::hasColumn('products', $col)) {
+                $insert[$col] = $val;
+            }
+        }
+
+        if (! empty($insert)) {
+            DB::table('products')->insert($insert);
+        }
+
         return back()->with('success', 'Produk berhasil ditambahkan.');
     }
 
