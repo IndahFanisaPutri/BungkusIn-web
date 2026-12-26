@@ -18,19 +18,19 @@ class Product extends Model
     public const MAX_DISCOUNT = 99;
 
     public const CATEGORIES = [
-        'roti-pastry'    => 'Roti & Pastry',
-        'nasi-kotak'     => 'Nasi & Lauk',
+        'roti-pastry'     => 'Roti & Pastry',
+        'nasi-kotak'      => 'Nasi & Lauk',
         'kue-tradisional' => 'Kue & Jajanan',
-        'minuman-kopi'   => 'Minuman & Kopi',
-        'frozen-olahan'  => 'Olahan & Frozen',
+        'minuman-kopi'    => 'Minuman & Kopi',
+        'frozen-olahan'   => 'Olahan & Frozen',
     ];
 
     public const CATEGORY_ICONS = [
-        'roti-pastry'    => '🥐',
-        'nasi-kotak'     => '🍱',
+        'roti-pastry'     => '🥐',
+        'nasi-kotak'      => '🍱',
         'kue-tradisional' => '🍰',
-        'minuman-kopi'   => '🧋',
-        'frozen-olahan'  => '🥗',
+        'minuman-kopi'    => '🧋',
+        'frozen-olahan'   => '🥗',
     ];
 
     protected $fillable = [
@@ -116,9 +116,10 @@ class Product extends Model
     public function getPhotoUrlAttribute(): string
     {
         $photo = trim((string) ($this->photo ?? ''));
+        $fallback = asset('images/hero-food.jpg');
 
         if ($photo === '') {
-            return asset('images/placeholder-product.png');
+            return $fallback;
         }
 
         if (str_starts_with($photo, 'http://') || str_starts_with($photo, 'https://')) {
@@ -131,7 +132,7 @@ class Product extends Model
             return asset('storage/'.$normalizedPath);
         }
 
-        return asset('images/placeholder-product.png');
+        return $fallback;
     }
 
     public function normalizedPickupDeadline(?Carbon $reference = null): ?Carbon
