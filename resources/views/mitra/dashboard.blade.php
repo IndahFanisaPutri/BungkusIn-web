@@ -18,7 +18,6 @@
     @endphp
 
     <style>
-        /* Pengunci paritas Vercel vs lokal untuk struktur Blade dashboard */
         #form-toggle-toko button[type="submit"] {
             background-color: {{ $buka ? '#009a5a' : '#d6d3d1' }} !important;
         }
