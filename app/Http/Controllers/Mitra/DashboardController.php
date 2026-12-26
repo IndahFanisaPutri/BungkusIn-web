@@ -371,6 +371,16 @@ class DashboardController
         $toko = $this->resolveToko($request);
         $rows = collect();
 
+        $kategoriMap = [];
+        if (Schema::hasTable('categories')) {
+            $nameCol = Schema::hasColumn('categories', 'name')
+                ? 'name'
+                : (Schema::hasColumn('categories', 'nama') ? 'nama' : null);
+            if ($nameCol) {
+                $kategoriMap = DB::table('categories')->pluck($nameCol, 'id')->all();
+            }
+        }
+
         if (Schema::hasTable('products')) {
             $query = DB::table('products');
             if ($toko && Schema::hasColumn('products', 'store_id')) {
@@ -379,7 +389,7 @@ class DashboardController
             $rows = $query->orderByDesc('id')->get();
         }
 
-        $produk = $rows->map(function ($p) use ($toko) {
+        $produk = $rows->map(function ($p) use ($toko, $kategoriMap) {
             $tayangRaw = $p->tayang ?? $p->is_published ?? $p->is_active ?? $p->active ?? true;
             $tayang = filter_var($tayangRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
             if ($tayang === null) {
@@ -399,17 +409,27 @@ class DashboardController
             $batasEfektif = $p->batas_efektif ?? $batasAmbil;
 
             $hargaNormal = (int) ($p->harga_normal ?? $p->original_price ?? $p->price_original ?? $p->price ?? 0);
-            $hargaJual = (int) ($p->harga_jual ?? $p->harga ?? $p->price ?? $hargaNormal);
+            $hargaDiskon = (int) ($p->harga_diskon ?? $p->harga_jual ?? $p->discount_price ?? $p->harga ?? $p->price ?? $hargaNormal);
+            $persenDiskon = isset($p->persen_diskon)
+                ? (int) $p->persen_diskon
+                : ($hargaNormal > 0 ? max(0, min(100, (int) round((($hargaNormal - $hargaDiskon) / $hargaNormal) * 100))) : 0);
+
+            $kategoriId = $p->category_id ?? $p->kategori_id ?? null;
+            $kategoriDariRelasi = ($kategoriId !== null && isset($kategoriMap[$kategoriId])) ? $kategoriMap[$kategoriId] : null;
+            $kategori = (string) ($p->kategori ?? $p->category ?? $p->category_name ?? $kategoriDariRelasi ?? 'Paket Surplus');
 
             return (object) [
                 'id' => $p->id,
                 'nama' => (string) ($p->nama ?? $p->name ?? 'Paket Surplus'),
+                'kategori' => $kategori,
                 'deskripsi' => (string) ($p->deskripsi ?? $p->description ?? ''),
                 'foto' => $foto,
                 'stok' => $stok,
                 'tayang' => $tayang,
                 'harga_normal' => $hargaNormal,
-                'harga_jual' => $hargaJual,
+                'harga_diskon' => $hargaDiskon,
+                'harga_jual' => $hargaDiskon,
+                'persen_diskon' => $persenDiskon,
                 'batas_ambil' => $batasAmbil,
                 'batas_efektif' => $batasEfektif,
                 'created_at' => ! empty($p->created_at) ? Carbon::parse($p->created_at) : now(),
