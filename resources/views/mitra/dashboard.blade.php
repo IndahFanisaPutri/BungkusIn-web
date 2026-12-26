@@ -16,7 +16,48 @@
             ? route('mitra.pesanan.index')
             : '#';
 
-        $kpiList = collect($kpi ?? []);
+        $kpiRaw = collect($kpi ?? []);
+        $kpiMap = $kpiRaw->keyBy(fn ($item) => $item->key ?? '');
+
+        $kpiTerjual = $kpiMap->get('terjual') ?? $kpiMap->get('porsi_terjual') ?? $kpiRaw->get(0);
+        $kpiMenunggu = $kpiMap->get('menunggu') ?? $kpiRaw->get(1);
+        $kpiPendapatan = $kpiMap->get('pendapatan') ?? $kpiMap->get('pendapatan_bersih') ?? $kpiRaw->get(2);
+        $kpiStok = $kpiMap->get('stok') ?? $kpiMap->get('sisa_stok') ?? $kpiMap->get('stok_aktif') ?? $kpiRaw->get(3);
+
+        $kpiCards = [
+            [
+                'key' => 'terjual',
+                'label' => 'Porsi Terjual Hari Ini',
+                'nilai' => $kpiTerjual->nilai ?? 0,
+                'satuan' => $kpiTerjual->satuan ?? 'porsi',
+                'catatan' => $kpiTerjual->catatan ?? '0 pesanan dibayar hari ini',
+                'is_stok' => false,
+            ],
+            [
+                'key' => 'menunggu',
+                'label' => 'Menunggu Diambil',
+                'nilai' => $kpiMenunggu->nilai ?? 0,
+                'satuan' => $kpiMenunggu->satuan ?? 'pesanan',
+                'catatan' => $kpiMenunggu->catatan ?? 'Siap diserahkan ke pembeli',
+                'is_stok' => false,
+            ],
+            [
+                'key' => 'pendapatan',
+                'label' => 'Pendapatan Bersih Hari Ini',
+                'nilai' => $kpiPendapatan->nilai ?? 'Rp 0',
+                'satuan' => '',
+                'catatan' => $kpiPendapatan->catatan ?? 'Setelah komisi platform 10%',
+                'is_stok' => false,
+            ],
+            [
+                'key' => 'stok',
+                'label' => 'Sisa Stok Aktif',
+                'nilai' => $kpiStok->nilai ?? 0,
+                'satuan' => $kpiStok->satuan ?? 'porsi',
+                'catatan' => $kpiStok->catatan ?? 'Stok tersinkron dengan katalog',
+                'is_stok' => true,
+            ],
+        ];
     @endphp
 
     <style>
@@ -24,6 +65,7 @@
             display: flex;
             flex-direction: column;
             gap: 20px;
+            font-family: inherit;
         }
         .dash-banner {
             display: flex;
@@ -33,8 +75,8 @@
             gap: 16px;
             border-radius: 20px;
             padding: 18px 22px;
-            border: 1px solid #bbf7d0;
-            background: #eefaf3;
+            border: 1px solid #a7f3d0;
+            background: #e9f9f1;
         }
         .dash-banner.is-closed {
             border-color: #e7e5e4;
@@ -44,7 +86,7 @@
             display: inline-flex;
             align-items: center;
             border-radius: 6px;
-            background: #009a5a;
+            background: #059669;
             color: #ffffff;
             padding: 2px 7px;
             font-size: 10.5px;
@@ -79,7 +121,7 @@
         }
         .dash-kpi-card {
             border-radius: 20px;
-            border: 1px solid #ece8e1;
+            border: 1px solid #ebe7e0;
             background: #ffffff;
             padding: 20px 22px;
             box-shadow: 0 6px 20px rgba(15, 23, 42, 0.03);
@@ -105,7 +147,7 @@
         }
         .dash-menunggu-card {
             border-radius: 22px;
-            border: 1px solid #ece8e1;
+            border: 1px solid #ebe7e0;
             background: #ffffff;
             padding: 24px;
             box-shadow: 0 6px 20px rgba(15, 23, 42, 0.03);
@@ -115,7 +157,7 @@
         .dash-empty-box {
             margin-top: 20px;
             flex: 1;
-            min-height: 220px;
+            min-height: 230px;
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -152,14 +194,13 @@
                 <input type="hidden" name="status" value="{{ $buka ? 'tutup' : 'buka' }}">
                 <button type="submit"
                         aria-label="{{ $buka ? 'Tutup Toko' : 'Buka Toko' }}"
-                        style="background: {{ $buka ? '#009a5a' : '#d6d3d1' }};"
+                        style="background: {{ $buka ? '#059669' : '#d6d3d1' }};"
                         class="relative inline-flex h-8 w-14 shrink-0 cursor-pointer items-center rounded-full p-1 transition {{ $buka ? 'justify-end' : 'justify-start' }}">
                     <span class="h-6 w-6 rounded-full bg-white shadow-xs transition"></span>
                 </button>
             </form>
         </div>
 
-        {{-- Alert --}}
         @if (session('success'))
             <div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
                 {{ session('success') }}
@@ -176,34 +217,21 @@
 
         {{-- 4 Kartu KPI --}}
         <div class="dash-kpi-grid">
-            @foreach ($kpiList as $k)
-                @php
-                    $key = $k->key ?? '';
-                    $isStok = in_array($key, ['stok', 'sisa_stok', 'stok_aktif'], true);
-                    $labelKpi = match ($key) {
-                        'terjual', 'porsi_terjual' => 'Porsi Terjual Hari Ini',
-                        'menunggu' => 'Menunggu Diambil',
-                        'pendapatan', 'pendapatan_bersih' => 'Pendapatan Bersih Hari Ini',
-                        'stok', 'sisa_stok', 'stok_aktif' => 'Sisa Stok Aktif',
-                        default => $k->label,
-                    };
-                @endphp
-                <div data-kpi-key="{{ $key }}" class="dash-kpi-card">
-                    <p class="text-[12.5px] font-bold text-stone-800">
-                        {{ $labelKpi }}
-                    </p>
+            @foreach ($kpiCards as $k)
+                <div data-kpi-key="{{ $k['key'] }}" class="dash-kpi-card">
+                    <p class="text-[12.5px] font-bold text-stone-800">{{ $k['label'] }}</p>
 
                     <div class="mt-3.5 flex items-baseline gap-1.5">
                         <span data-kpi-nilai class="text-[30px] font-extrabold tracking-tight text-stone-900 tabular-nums leading-none">
-                            {{ $k->nilai }}
+                            {{ $k['nilai'] }}
                         </span>
-                        @if (!empty($k->satuan))
-                            <span data-kpi-satuan class="text-[12.5px] font-medium text-stone-500">{{ $k->satuan }}</span>
+                        @if (!empty($k['satuan']))
+                            <span data-kpi-satuan class="text-[12.5px] font-medium text-stone-500">{{ $k['satuan'] }}</span>
                         @endif
                     </div>
 
-                    <p data-kpi-catatan class="mt-3 text-[12px] {{ $isStok ? 'font-semibold text-[#009a5a]' : 'text-stone-500' }}">
-                        {{ $k->catatan }}
+                    <p data-kpi-catatan class="mt-3 text-[12px] {{ $k['is_stok'] ? 'font-semibold text-[#059669]' : 'text-stone-500' }}">
+                        {{ $k['catatan'] }}
                     </p>
                 </div>
             @endforeach
@@ -211,7 +239,6 @@
 
         {{-- Bagian Bawah: Validasi Tiket Pick-Up (Kiri) & Menunggu Diambil (Kanan) --}}
         <div class="dash-bottom-grid">
-            {{-- Panel Kiri: Validasi Tiket Pick-Up --}}
             <div class="dash-validasi-card">
                 <h2 class="text-[18px] font-extrabold text-stone-900">Validasi Tiket Pick-Up</h2>
                 <p class="mt-1 text-[12.5px] leading-relaxed text-stone-500">
@@ -266,7 +293,6 @@
                 </form>
             </div>
 
-            {{-- Panel Kanan: Menunggu Diambil --}}
             <div class="dash-menunggu-card">
                 <div class="flex items-start justify-between gap-3">
                     <div>
@@ -307,7 +333,7 @@
 
                                     <button type="button"
                                             data-validasi-kode="{{ $row->kode }}"
-                                            class="btn-validasi-cepat shrink-0 rounded-lg bg-[#009a5a] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#00824c]">
+                                            class="btn-validasi-cepat shrink-0 rounded-lg bg-[#059669] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#047857]">
                                         Validasi
                                     </button>
                                 </div>
@@ -377,7 +403,7 @@
                 <div class="flex items-center justify-between gap-4 py-4 first:pt-1 last:pb-1">
                     <div class="min-w-0 space-y-1">
                         <div class="flex flex-wrap items-center gap-2">
-                            <span class="rounded-md border border-dashed border-stone-300 bg-stone-50 px-2 py-0.5 font-mono text-xs font-bold text-stone-800">
+                            <span class="rounded-md border border-dashed border-stone-300 bg-white px-2 py-0.5 font-mono text-xs font-bold text-stone-800">
                                 ${escapeHtml(row.kode)}
                             </span>
                             <span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
@@ -392,7 +418,7 @@
                     </div>
                     <button type="button"
                             data-validasi-kode="${escapeHtml(row.kode)}"
-                            class="btn-validasi-cepat shrink-0 rounded-lg bg-[#009a5a] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#00824c]">
+                            class="btn-validasi-cepat shrink-0 rounded-lg bg-[#059669] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#047857]">
                         Validasi
                     </button>
                 </div>
@@ -401,7 +427,6 @@
 
         const terapkanSync = (payload) => {
             if (!payload || typeof payload !== 'object') return;
-
             if (Array.isArray(payload.kpi)) {
                 payload.kpi.forEach((k) => {
                     const card = document.querySelector(`[data-kpi-key="${CSS.escape(k.key)}"]`);
@@ -414,7 +439,6 @@
                     if (catatanEl && k.catatan !== undefined) catatanEl.textContent = k.catatan;
                 });
             }
-
             renderMenunggu(payload.menunggu ?? []);
         };
 
@@ -431,19 +455,12 @@
                         'Accept': 'application/json',
                         'X-Requested-With': 'XMLHttpRequest',
                     },
-                    body: JSON.stringify({
-                        aksi: 'validasi-tiket',
-                        kode: cleanKode,
-                    }),
+                    body: JSON.stringify({ aksi: 'validasi-tiket', kode: cleanKode }),
                 });
                 const data = await res.json();
                 tampilkanAlert(data.tipe || (res.ok ? 'success' : 'error'), data.message || 'Proses selesai.');
-                if (data.sync) {
-                    terapkanSync(data.sync);
-                }
-                if (res.ok && kodeInput) {
-                    kodeInput.value = '';
-                }
+                if (data.sync) terapkanSync(data.sync);
+                if (res.ok && kodeInput) kodeInput.value = '';
             } catch (_) {
                 if (formValidasi && kodeInput) {
                     kodeInput.value = cleanKode;
@@ -455,10 +472,7 @@
         const muatSync = async () => {
             try {
                 const res = await fetch(syncUrl, {
-                    headers: {
-                        'Accept': 'application/json',
-                        'X-Requested-With': 'XMLHttpRequest',
-                    },
+                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
                 });
                 if (!res.ok) return;
                 const data = await res.json();
