@@ -369,19 +369,59 @@ class DashboardController
     public function produk(Request $request)
     {
         $toko = $this->resolveToko($request);
-        $produk = collect();
+        $rows = collect();
 
         if (Schema::hasTable('products')) {
             $query = DB::table('products');
             if ($toko && Schema::hasColumn('products', 'store_id')) {
                 $query->where('store_id', $toko->id);
             }
-            $produk = $query->orderByDesc('id')->get();
+            $rows = $query->orderByDesc('id')->get();
         }
+
+        $produk = $rows->map(function ($p) use ($toko) {
+            $tayangRaw = $p->tayang ?? $p->is_published ?? $p->is_active ?? $p->active ?? true;
+            $tayang = filter_var($tayangRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            if ($tayang === null) {
+                $tayang = (bool) $tayangRaw;
+            }
+
+            $stok = (int) ($p->stok ?? $p->stock ?? 0);
+            $fotoRaw = $p->foto ?? $p->photo ?? $p->image ?? $p->thumbnail ?? null;
+            $foto = null;
+            if (! empty($fotoRaw)) {
+                $foto = str_starts_with((string) $fotoRaw, 'http')
+                    ? (string) $fotoRaw
+                    : asset('storage/' . ltrim((string) $fotoRaw, '/'));
+            }
+
+            $batasAmbil = $p->batas_ambil ?? $p->pickup_end ?? ($toko->pickup_end ?? ($toko->pickup_akhir ?? '21:00'));
+            $batasEfektif = $p->batas_efektif ?? $batasAmbil;
+
+            $hargaNormal = (int) ($p->harga_normal ?? $p->original_price ?? $p->price_original ?? $p->price ?? 0);
+            $hargaJual = (int) ($p->harga_jual ?? $p->harga ?? $p->price ?? $hargaNormal);
+
+            return (object) [
+                'id' => $p->id,
+                'nama' => (string) ($p->nama ?? $p->name ?? 'Paket Surplus'),
+                'deskripsi' => (string) ($p->deskripsi ?? $p->description ?? ''),
+                'foto' => $foto,
+                'stok' => $stok,
+                'tayang' => $tayang,
+                'harga_normal' => $hargaNormal,
+                'harga_jual' => $hargaJual,
+                'batas_ambil' => $batasAmbil,
+                'batas_efektif' => $batasEfektif,
+                'created_at' => ! empty($p->created_at) ? Carbon::parse($p->created_at) : now(),
+            ];
+        })->values();
+
+        $rp = static fn ($nominal) => 'Rp ' . number_format((int) $nominal, 0, ',', '.');
 
         return view('mitra.produk', [
             'toko' => $toko,
             'produk' => $produk,
+            'rp' => $rp,
         ]);
     }
 
