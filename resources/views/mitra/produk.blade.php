@@ -13,19 +13,19 @@
         flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
-        gap: 16px;
-        margin-bottom: 24px;
+        gap: 14px;
+        margin-bottom: 20px;
     }
     .produk-page-title {
         margin: 0;
-        font-size: 22px;
+        font-size: 21px;
         font-weight: 800;
         letter-spacing: -0.02em;
         color: #1c1917;
     }
     .produk-page-subtitle {
-        margin: 4px 0 0;
-        font-size: 13px;
+        margin: 3px 0 0;
+        font-size: 12.5px;
         color: #78716c;
     }
     .btn-tambah-surplus {
@@ -36,8 +36,8 @@
         border-radius: 9999px;
         background: #ff6b1a;
         color: #ffffff;
-        padding: 11px 20px;
-        font-size: 13px;
+        padding: 10px 18px;
+        font-size: 12.5px;
         font-weight: 700;
         cursor: pointer;
         box-shadow: 0 4px 12px rgba(255, 107, 26, 0.22);
@@ -47,10 +47,15 @@
     }
     .produk-grid {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 24px;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 16px;
     }
-    @media (max-width: 900px) {
+    @media (max-width: 1180px) {
+        .produk-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+    @media (max-width: 700px) {
         .produk-grid {
             grid-template-columns: 1fr;
         }
@@ -58,23 +63,24 @@
     .produk-card {
         background: #ffffff;
         border: 1px solid #ece8e1;
-        border-radius: 24px;
-        padding: 22px;
+        border-radius: 20px;
+        padding: 16px;
         box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04);
         display: flex;
         flex-direction: column;
         justify-content: space-between;
+        min-width: 0;
     }
     .produk-top {
         display: flex;
         align-items: flex-start;
-        gap: 16px;
+        gap: 12px;
     }
     .produk-thumb {
-        width: 92px;
-        height: 92px;
+        width: 68px;
+        height: 68px;
         flex-shrink: 0;
-        border-radius: 16px;
+        border-radius: 14px;
         overflow: hidden;
         background: #f5f5f4;
     }
@@ -90,45 +96,48 @@
     }
     .produk-name {
         margin: 0;
-        font-size: 17px;
+        font-size: 14.5px;
         font-weight: 800;
         color: #1c1917;
-        line-height: 1.3;
+        line-height: 1.25;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
     .produk-cat {
         margin: 2px 0 0;
-        font-size: 12.5px;
+        font-size: 11.5px;
         color: #78716c;
     }
     .produk-price-row {
-        margin-top: 10px;
+        margin-top: 7px;
         display: flex;
         flex-wrap: wrap;
         align-items: baseline;
-        gap: 8px;
+        gap: 5px;
     }
     .produk-price {
-        font-size: 18px;
+        font-size: 15px;
         font-weight: 800;
         color: #ff6b1a;
     }
     .produk-price-old {
-        font-size: 12px;
+        font-size: 11px;
         color: #a8a29e;
         text-decoration: line-through;
     }
     .produk-disc {
-        font-size: 11px;
+        font-size: 10px;
         font-weight: 700;
         color: #ff6b1a;
         background: #fff7ed;
         border: 1px solid #fed7aa;
         border-radius: 9999px;
-        padding: 2px 8px;
+        padding: 1px 6px;
     }
     .produk-deadline {
-        margin: 6px 0 0;
-        font-size: 12px;
+        margin: 5px 0 0;
+        font-size: 11px;
         color: #78716c;
     }
     .produk-deadline .habis {
@@ -136,44 +145,44 @@
         font-weight: 600;
     }
     .produk-stock-box {
-        margin-top: 18px;
+        margin-top: 12px;
         background: #faf8f5;
-        border-radius: 16px;
-        padding: 12px 16px;
+        border-radius: 14px;
+        padding: 10px 12px;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 12px;
+        gap: 8px;
     }
     .produk-stock-label {
-        font-size: 11px;
+        font-size: 10.5px;
         color: #a8a29e;
         margin: 0;
     }
     .produk-stock-val {
-        margin: 2px 0 0;
-        font-size: 15px;
+        margin: 1px 0 0;
+        font-size: 13.5px;
         font-weight: 800;
         color: #1c1917;
     }
     .produk-stock-val span {
-        font-size: 12px;
+        font-size: 11px;
         font-weight: 400;
         color: #78716c;
     }
     .produk-stock-btns {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 6px;
     }
     .btn-stok-minus {
-        width: 38px;
-        height: 38px;
-        border-radius: 12px;
+        width: 32px;
+        height: 32px;
+        border-radius: 10px;
         border: 1px solid #e7e5e4;
         background: #ffffff;
         color: #44403c;
-        font-size: 18px;
+        font-size: 16px;
         font-weight: 700;
         cursor: pointer;
         line-height: 1;
@@ -182,13 +191,13 @@
         background: #fafaf9;
     }
     .btn-stok-plus {
-        width: 38px;
-        height: 38px;
-        border-radius: 12px;
+        width: 32px;
+        height: 32px;
+        border-radius: 10px;
         border: 0;
         background: #009a5a;
         color: #ffffff;
-        font-size: 18px;
+        font-size: 16px;
         font-weight: 700;
         cursor: pointer;
         line-height: 1;
@@ -197,21 +206,21 @@
         background: #00824c;
     }
     .produk-actions {
-        margin-top: 16px;
-        padding-top: 14px;
+        margin-top: 12px;
+        padding-top: 11px;
         border-top: 1px solid #f5f5f4;
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 8px;
+        gap: 6px;
     }
     .btn-pill {
         border-radius: 9999px;
         border: 1px solid #e7e5e4;
         background: #ffffff;
         color: #44403c;
-        padding: 6px 14px;
-        font-size: 12px;
+        padding: 5px 11px;
+        font-size: 11px;
         font-weight: 600;
         cursor: pointer;
     }
@@ -288,7 +297,7 @@
                             </div>
 
                             <div class="produk-meta">
-                                <h2 class="produk-name">{{ $item->nama }}</h2>
+                                <h2 class="produk-name" title="{{ $item->nama }}">{{ $item->nama }}</h2>
                                 <p class="produk-cat">{{ $item->kategori }}</p>
 
                                 <div class="produk-price-row">
