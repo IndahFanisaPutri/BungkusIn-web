@@ -279,8 +279,72 @@ class DashboardController
 
     public function keuangan(Request $request)
     {
+        $toko = $this->resolveToko($request);
+
+        $orders = collect();
+        if (Schema::hasTable('orders')) {
+            $query = DB::table('orders');
+            if ($toko && Schema::hasColumn('orders', 'store_id')) {
+                $query->where('store_id', $toko->id);
+            }
+            $orders = $query->orderByDesc('id')->get();
+        }
+
+        $totalPendapatan = $orders->sum(fn ($r) => (int) ($r->total ?? $r->total_amount ?? 0));
+        $pendapatanBersih = (int) round($totalPendapatan * 0.9);
+
+        $saldoTertahan = $orders->filter(function ($r) {
+            $status = (string) ($r->status_ambil ?? $r->pickup_status ?? 'menunggu');
+            $bayar = strtolower((string) ($r->bayar ?? $r->payment_status ?? 'settlement'));
+
+            return $status === 'menunggu' && in_array($bayar, ['settlement', 'paid', 'capture', 'success'], true);
+        })->sum(fn ($r) => (int) round(((int) ($r->total ?? $r->total_amount ?? 0)) * 0.9));
+
+        $dicairkan = 0;
+        $riwayatWd = collect();
+        if (Schema::hasTable('withdrawals')) {
+            $wdQuery = DB::table('withdrawals');
+            if ($toko && Schema::hasColumn('withdrawals', 'store_id')) {
+                $wdQuery->where('store_id', $toko->id);
+            }
+            $riwayatWd = $wdQuery->orderByDesc('id')->get();
+            $dicairkan = (int) $riwayatWd
+                ->whereIn('status', ['berhasil', 'approved', 'paid', 'settlement'])
+                ->sum(fn ($w) => (int) ($w->amount ?? $w->nominal ?? 0));
+        }
+
+        $saldo = max(0, $pendapatanBersih - $saldoTertahan - $dicairkan);
+        $minWithdraw = 50000;
+        $rp = static fn ($nominal) => 'Rp ' . number_format((int) $nominal, 0, ',', '.');
+
+        $mutasi = $orders->map(function ($r) {
+            $statusAmbil = (string) ($r->status_ambil ?? $r->pickup_status ?? 'menunggu');
+            $bayar = strtolower((string) ($r->bayar ?? $r->payment_status ?? 'settlement'));
+            $isPaid = in_array($bayar, ['settlement', 'paid', 'capture', 'success'], true);
+            $statusCair = $statusAmbil === 'selesai' ? 'tersedia' : ($isPaid ? 'tertahan' : 'dicairkan');
+            $kotor = (int) ($r->total ?? $r->total_amount ?? 0);
+
+            return (object) [
+                'kode' => (string) ($r->kode ?? $r->order_code ?? ('BKS-' . $r->id)),
+                'tanggal' => ! empty($r->created_at) ? Carbon::parse($r->created_at)->translatedFormat('d M Y H:i') : now()->translatedFormat('d M Y H:i'),
+                'kotor' => $kotor,
+                'komisi' => (int) round($kotor * 0.1),
+                'bersih' => (int) round($kotor * 0.9),
+                'status_cair' => $statusCair,
+            ];
+        });
+
         return view('mitra.keuangan', [
-            'toko' => $this->resolveToko($request),
+            'toko' => $toko,
+            'saldo' => $saldo,
+            'minWithdraw' => $minWithdraw,
+            'saldoTertahan' => $saldoTertahan,
+            'dicairkan' => $dicairkan,
+            'totalPendapatan' => $totalPendapatan,
+            'pendapatanBersih' => $pendapatanBersih,
+            'mutasi' => $mutasi,
+            'riwayatWd' => $riwayatWd,
+            'rp' => $rp,
         ]);
     }
 
