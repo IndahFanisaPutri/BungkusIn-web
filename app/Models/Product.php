@@ -19,19 +19,19 @@ class Product extends Model
     public const MAX_DISCOUNT = 99;
 
     public const CATEGORIES = [
-        'roti-pastry'     => 'Roti & Pastry',
-        'nasi-kotak'      => 'Nasi & Lauk',
-        'kue-tradisional' => 'Kue & Jajanan',
-        'minuman-kopi'    => 'Minuman & Kopi',
-        'frozen-olahan'   => 'Olahan & Frozen',
+        'roti-pastry'   => 'Roti & Pastry',
+        'kafe-minuman'  => 'Kafe & Minuman',
+        'kue-cake'      => 'Kue & Cake',
+        'makanan-berat' => 'Makanan Berat',
+        'paket-misteri' => 'Paket Misteri',
     ];
 
     public const CATEGORY_ICONS = [
-        'roti-pastry'     => '🥐',
-        'nasi-kotak'      => '🍱',
-        'kue-tradisional' => '🍰',
-        'minuman-kopi'    => '🧋',
-        'frozen-olahan'   => '🥗',
+        'roti-pastry'   => '🥐',
+        'kafe-minuman'  => '☕',
+        'kue-cake'      => '🍰',
+        'makanan-berat' => '🍱',
+        'paket-misteri' => '🎁',
     ];
 
     protected $fillable = [
