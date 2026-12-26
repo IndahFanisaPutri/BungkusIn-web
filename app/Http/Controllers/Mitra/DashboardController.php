@@ -298,6 +298,71 @@ class DashboardController
             return back()->with('success', 'Balasan ulasan berhasil disimpan.');
         }
 
+        if ($aksi === 'simpan-profil') {
+            $validated = $request->validate([
+                'nama_toko' => ['required', 'string', 'max:80'],
+                'telepon' => ['required', 'string', 'max:30'],
+                'deskripsi' => ['nullable', 'string', 'max:300'],
+                'alamat' => ['required', 'string', 'max:255'],
+                'latitude' => ['nullable', 'numeric', 'between:-90,90'],
+                'longitude' => ['nullable', 'numeric', 'between:-180,180'],
+                'jam_buka' => ['required', 'string', 'max:10'],
+                'jam_tutup' => ['required', 'string', 'max:10'],
+                'pickup_mulai' => ['required', 'string', 'max:10'],
+                'pickup_akhir' => ['required', 'string', 'max:10'],
+                'bank' => ['required', 'string', 'max:30'],
+                'no_rek' => ['required', 'string', 'max:25'],
+                'atas_nama' => ['required', 'string', 'max:80'],
+            ]);
+
+            $toko = $this->resolveToko($request);
+            if ($toko && Schema::hasTable('stores')) {
+                $map = [
+                    'nama_toko' => ['name', 'nama_toko'],
+                    'telepon' => ['phone', 'telepon'],
+                    'deskripsi' => ['description', 'deskripsi'],
+                    'alamat' => ['address', 'alamat'],
+                    'latitude' => ['latitude', 'lat'],
+                    'longitude' => ['longitude', 'lng'],
+                    'jam_buka' => ['open_time', 'jam_buka'],
+                    'jam_tutup' => ['close_time', 'jam_tutup'],
+                    'pickup_mulai' => ['pickup_start', 'pickup_mulai'],
+                    'pickup_akhir' => ['pickup_end', 'pickup_akhir'],
+                    'bank' => ['bank_name', 'bank'],
+                    'no_rek' => ['account_number', 'no_rek'],
+                    'atas_nama' => ['account_holder', 'atas_nama'],
+                ];
+
+                $updates = [];
+                foreach ($map as $inputKey => $candidates) {
+                    foreach ($candidates as $col) {
+                        if (Schema::hasColumn('stores', $col)) {
+                            $updates[$col] = $validated[$inputKey];
+                            break;
+                        }
+                    }
+                }
+
+                if ($request->boolean('hapus_foto')) {
+                    foreach (['photo', 'foto', 'image', 'avatar'] as $col) {
+                        if (Schema::hasColumn('stores', $col)) {
+                            $updates[$col] = null;
+                        }
+                    }
+                }
+
+                if (Schema::hasColumn('stores', 'updated_at')) {
+                    $updates['updated_at'] = now();
+                }
+
+                if (! empty($updates)) {
+                    DB::table('stores')->where('id', $toko->id)->update($updates);
+                }
+            }
+
+            return back()->with('success', 'Profil toko berhasil diperbarui.');
+        }
+
         return back()->with('error', 'Aksi tidak dikenali.');
     }
 
@@ -513,8 +578,46 @@ class DashboardController
 
     public function profil(Request $request)
     {
+        $toko = $this->resolveToko($request);
+        $user = $request->user();
+
+        $fotoRaw = $toko->photo ?? $toko->foto ?? $toko->image ?? $toko->avatar ?? null;
+        $fotoUrl = null;
+        if (! empty($fotoRaw)) {
+            $fotoUrl = str_starts_with((string) $fotoRaw, 'http')
+                ? (string) $fotoRaw
+                : asset('storage/' . ltrim((string) $fotoRaw, '/'));
+        }
+
+        $verifikasiRaw = strtolower((string) ($toko->verification_status ?? $toko->status_verifikasi ?? ($toko->is_verified ?? false ? 'approved' : 'pending')));
+        $verifikasi = in_array($verifikasiRaw, ['approved', 'verified', 'aktif', 'active', '1'], true)
+            ? 'approved'
+            : 'pending';
+
+        $profil = (object) [
+            'verifikasi' => $verifikasi,
+            'foto' => $fotoUrl,
+            'nama_toko' => (string) ($toko->name ?? $toko->nama_toko ?? 'Toko Mitra'),
+            'telepon' => (string) ($toko->phone ?? $toko->telepon ?? ($user->phone ?? '')),
+            'deskripsi' => (string) ($toko->description ?? $toko->deskripsi ?? ''),
+            'alamat' => (string) ($toko->address ?? $toko->alamat ?? ''),
+            'latitude' => (string) ($toko->latitude ?? $toko->lat ?? ''),
+            'longitude' => (string) ($toko->longitude ?? $toko->lng ?? ''),
+            'jam_buka' => (string) ($toko->open_time ?? $toko->jam_buka ?? '08:00'),
+            'jam_tutup' => (string) ($toko->close_time ?? $toko->jam_tutup ?? '21:00'),
+            'pickup_mulai' => (string) ($toko->pickup_start ?? $toko->pickup_mulai ?? '19:00'),
+            'pickup_akhir' => (string) ($toko->pickup_end ?? $toko->pickup_akhir ?? '21:00'),
+            'bank' => (string) ($toko->bank_name ?? $toko->bank ?? 'BNI'),
+            'no_rek' => (string) ($toko->account_number ?? $toko->no_rek ?? ''),
+            'atas_nama' => (string) ($toko->account_holder ?? $toko->atas_nama ?? ($user->name ?? '')),
+        ];
+
+        $bank = ['BCA', 'BNI', 'BRI', 'Mandiri', 'BSI', 'CIMB Niaga', 'Permata', 'Bank Nagari'];
+
         return view('mitra.profil', [
-            'toko' => $this->resolveToko($request),
+            'toko' => $toko,
+            'profil' => $profil,
+            'bank' => $bank,
         ]);
     }
 
