@@ -68,10 +68,34 @@ class DashboardController extends RoutingController
         $komisi = $pendapatanKotor * (self::KOMISI_PERSEN / 100);
         $pendapatanBersih = max(0, $pendapatanKotor - $komisi);
 
+        $kpi = collect([
+            (object) [
+                'key'   => 'produk',
+                'label' => 'Paket Aktif',
+                'nilai' => number_format($totalProduk, 0, ',', '.'),
+            ],
+            (object) [
+                'key'   => 'stok',
+                'label' => 'Total Stok',
+                'nilai' => number_format($stokTersedia, 0, ',', '.'),
+            ],
+            (object) [
+                'key'   => 'pesanan',
+                'label' => 'Pesanan Hari Ini',
+                'nilai' => number_format($pesananHariIni, 0, ',', '.'),
+            ],
+            (object) [
+                'key'   => 'pendapatan',
+                'label' => 'Pendapatan Bersih',
+                'nilai' => 'Rp '.number_format($pendapatanBersih, 0, ',', '.'),
+            ],
+        ]);
+
         return view('mitra.dashboard', [
             'toko'             => $toko,
             'produk'           => $produk,
             'pesanan'          => $pesanan,
+            'kpi'              => $kpi,
             'totalProduk'      => $totalProduk,
             'stokTersedia'     => $stokTersedia,
             'pesananHariIni'   => $pesananHariIni,
