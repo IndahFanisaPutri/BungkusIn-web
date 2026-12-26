@@ -609,6 +609,22 @@ class DashboardController
         }
     }
 
+    private function generateUniqueProductSlug(string $nama): string
+    {
+        $baseSlug = Str::slug($nama);
+        if ($baseSlug === '') {
+            $baseSlug = 'produk';
+        }
+
+        $slug = $baseSlug . '-' . Str::lower(Str::random(6));
+
+        while (DB::table('products')->where('slug', $slug)->exists()) {
+            $slug = $baseSlug . '-' . Str::lower(Str::random(8));
+        }
+
+        return $slug;
+    }
+
     public function produkStore(Request $request)
     {
         $validated = $request->validate([
@@ -631,12 +647,16 @@ class DashboardController
         $persen = (int) ($validated['persen_diskon'] ?? 0);
         $hargaDiskon = (int) max(0, round(($hargaNormal * (100 - $persen) / 100) / 100) * 100);
         $fotoValue = $this->uploadFotoProduk($request);
+        $slugValue = Schema::hasColumn('products', 'slug')
+            ? $this->generateUniqueProductSlug($validated['nama'])
+            : null;
 
         $insert = [];
         $candidates = [
             'store_id' => $toko->id ?? null,
             'name' => $validated['nama'],
             'nama' => $validated['nama'],
+            'slug' => $slugValue,
             'category' => $validated['kategori'] ?? null,
             'kategori' => $validated['kategori'] ?? null,
             'stock' => (int) $validated['stok'],
