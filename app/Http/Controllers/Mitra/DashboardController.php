@@ -55,14 +55,14 @@ class DashboardController extends RoutingController
             ->where('bayar', 'settlement')
             ->map(function ($item) {
                 return (object) [
-                    'id'          => $item['id'] ?? null,
-                    'kode'        => $item['kode'] ?? ('ORD-'.($item['id'] ?? '0')),
-                    'pembeli'     => $item['pembeli'] ?? 'Pembeli',
-                    'produk'      => $item['produk'] ?? 'Paket Surplus',
-                    'jumlah'      => (int) ($item['jumlah'] ?? 1),
-                    'total'       => (float) ($item['total'] ?? 0),
-                    'batas_ambil' => $item['batas_ambil'] ?? '-',
-                    'status_ambil'=> $item['status_ambil'] ?? 'menunggu',
+                    'id'           => $item['id'] ?? null,
+                    'kode'         => $item['kode'] ?? ('ORD-'.($item['id'] ?? '0')),
+                    'pembeli'      => $item['pembeli'] ?? 'Pembeli',
+                    'produk'       => $item['produk'] ?? 'Paket Surplus',
+                    'jumlah'       => (int) ($item['jumlah'] ?? 1),
+                    'total'        => (float) ($item['total'] ?? 0),
+                    'batas_ambil'  => $item['batas_ambil'] ?? '-',
+                    'status_ambil' => $item['status_ambil'] ?? 'menunggu',
                 ];
             })
             ->values();
@@ -135,6 +135,44 @@ class DashboardController extends RoutingController
         ]);
     }
 
+    public function produk(Request $request): ViewContract|RedirectResponse
+    {
+        $toko = $this->tokoSaya($request);
+        $now = Product::currentTime();
+
+        $produk = $toko->products()->latest()->get()->map(function (Product $p) use ($now) {
+            $deadline = $p->effectivePickupDeadline($now);
+            $sisaLabel = 'Aktif';
+
+            if ((int) $p->stock <= 0) {
+                $sisaLabel = 'Habis';
+            } elseif ($deadline && $now->greaterThan($deadline)) {
+                $sisaLabel = 'Waktu habis';
+            }
+
+            return (object) [
+                'id'            => $p->id,
+                'nama'          => $p->name,
+                'kategori'      => $p->category_name,
+                'kategori_slug' => $p->category,
+                'harga_normal'  => (int) $p->original_price,
+                'persen_diskon' => (int) $p->discount_percentage,
+                'harga_diskon'  => (int) $p->surplus_price,
+                'stok'          => (int) $p->stock,
+                'batas_ambil'   => $deadline,
+                'sisa_label'    => $sisaLabel,
+                'foto'          => $p->photo_url,
+                'tayang'        => (bool) $p->is_active,
+            ];
+        });
+
+        return view('mitra.produk', [
+            'toko'     => $toko,
+            'produk'   => $produk,
+            'kategori' => Product::CATEGORIES,
+        ]);
+    }
+
     public function produkStore(Request $request): RedirectResponse
     {
         $toko = $this->tokoSaya($request);
@@ -184,6 +222,56 @@ class DashboardController extends RoutingController
 
         return redirect()->route('mitra.produk.index')
             ->with('success', "Paket \"{$product->name}\" diperbarui: Rp ".number_format($product->surplus_price, 0, ',', '.')." (-{$product->discount_percentage}%).");
+    }
+
+    public function produkDestroy(Request $request, Product $product): RedirectResponse
+    {
+        $this->pastikanMilik($request, $product);
+        $this->hapusFoto($product);
+        $nama = $product->name;
+        $product->delete();
+
+        return redirect()->route('mitra.produk.index')
+            ->with('success', "Paket \"{$nama}\" dihapus.");
+    }
+
+    public function produkStok(Request $request, Product $product): RedirectResponse
+    {
+        $this->pastikanMilik($request, $product);
+        $arah = $request->input('arah');
+        $stokBaru = $arah === 'tambah'
+            ? min(500, (int) $product->stock + 1)
+            : max(0, (int) $product->stock - 1);
+
+        $product->update(['stock' => $stokBaru]);
+
+        return redirect()->route('mitra.produk.index')
+            ->with('success', "Stok \"{$product->name}\" diperbarui menjadi {$stokBaru} porsi.");
+    }
+
+    public function produkTayang(Request $request, Product $product): RedirectResponse
+    {
+        $this->pastikanMilik($request, $product);
+        $statusBaru = ! (bool) $product->is_active;
+        $product->update(['is_active' => $statusBaru]);
+
+        return redirect()->route('mitra.produk.index')
+            ->with('success', $statusBaru ? "Paket \"{$product->name}\" ditayangkan." : "Paket \"{$product->name}\" disembunyikan.");
+    }
+
+    public function toggleToko(Request $request): RedirectResponse
+    {
+        $toko = $this->tokoSaya($request);
+        $toko->update(['is_open' => ! (bool) $toko->is_open]);
+
+        return back()->with('success', $toko->is_open ? 'Status toko dibuka.' : 'Status toko ditutup.');
+    }
+
+    public function aksi(Request $request, string $aksi): RedirectResponse
+    {
+        abort_unless(in_array($aksi, self::AKSI, true), 404);
+
+        return back()->with('success', 'Aksi berhasil diproses.');
     }
 
     private function uploadFotoProduk(UploadedFile $file): string
