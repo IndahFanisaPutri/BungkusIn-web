@@ -6,6 +6,7 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 class DashboardController
 {
@@ -389,7 +390,9 @@ class DashboardController
             $rows = $query->orderByDesc('id')->get();
         }
 
-        $produk = $rows->map(function ($p) use ($toko, $kategoriMap) {
+        $now = now();
+
+        $produk = $rows->map(function ($p) use ($toko, $kategoriMap, $now) {
             $tayangRaw = $p->tayang ?? $p->is_published ?? $p->is_active ?? $p->active ?? true;
             $tayang = filter_var($tayangRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
             if ($tayang === null) {
@@ -405,8 +408,22 @@ class DashboardController
                     : asset('storage/' . ltrim((string) $fotoRaw, '/'));
             }
 
-            $batasAmbil = $p->batas_ambil ?? $p->pickup_end ?? ($toko->pickup_end ?? ($toko->pickup_akhir ?? '21:00'));
-            $batasEfektif = $p->batas_efektif ?? $batasAmbil;
+            $batasRaw = $p->batas_ambil ?? $p->pickup_end ?? ($toko->pickup_end ?? ($toko->pickup_akhir ?? '21:00'));
+            $batasAmbil = $this->parseBatasCarbon($batasRaw, $now);
+
+            $efektifRaw = $p->batas_efektif ?? null;
+            $batasEfektif = $efektifRaw ? $this->parseBatasCarbon($efektifRaw, $now) : $batasAmbil->copy();
+
+            $sisaMenit = (int) $now->diffInMinutes($batasEfektif, false);
+            if ($sisaMenit <= 0) {
+                $sisaLabel = 'Waktu habis';
+            } elseif ($sisaMenit >= 60) {
+                $jam = intdiv($sisaMenit, 60);
+                $menit = $sisaMenit % 60;
+                $sisaLabel = $jam . ' j ' . $menit . ' m lagi';
+            } else {
+                $sisaLabel = $sisaMenit . ' m lagi';
+            }
 
             $hargaNormal = (int) ($p->harga_normal ?? $p->original_price ?? $p->price_original ?? $p->price ?? 0);
             $hargaDiskon = (int) ($p->harga_diskon ?? $p->harga_jual ?? $p->discount_price ?? $p->harga ?? $p->price ?? $hargaNormal);
@@ -416,12 +433,14 @@ class DashboardController
 
             $kategoriId = $p->category_id ?? $p->kategori_id ?? null;
             $kategoriDariRelasi = ($kategoriId !== null && isset($kategoriMap[$kategoriId])) ? $kategoriMap[$kategoriId] : null;
-            $kategori = (string) ($p->kategori ?? $p->category ?? $p->category_name ?? $kategoriDariRelasi ?? 'Paket Surplus');
+            $kategoriNama = (string) ($p->kategori ?? $p->category ?? $p->category_name ?? $kategoriDariRelasi ?? 'Paket Surplus');
+            $kategoriSlug = (string) ($p->kategori_slug ?? ($kategoriId !== null ? (string) $kategoriId : Str::slug($kategoriNama)));
 
             return (object) [
                 'id' => $p->id,
                 'nama' => (string) ($p->nama ?? $p->name ?? 'Paket Surplus'),
-                'kategori' => $kategori,
+                'kategori' => $kategoriNama,
+                'kategori_slug' => $kategoriSlug,
                 'deskripsi' => (string) ($p->deskripsi ?? $p->description ?? ''),
                 'foto' => $foto,
                 'stok' => $stok,
@@ -432,17 +451,60 @@ class DashboardController
                 'persen_diskon' => $persenDiskon,
                 'batas_ambil' => $batasAmbil,
                 'batas_efektif' => $batasEfektif,
-                'created_at' => ! empty($p->created_at) ? Carbon::parse($p->created_at) : now(),
+                'sisa_label' => $sisaLabel,
+                'created_at' => ! empty($p->created_at) ? Carbon::parse($p->created_at) : $now,
             ];
         })->values();
+
+        $kategoriOptions = [];
+        if (! empty($kategoriMap)) {
+            foreach ($kategoriMap as $id => $nama) {
+                $kategoriOptions[(string) $id] = (string) $nama;
+            }
+        } else {
+            $kategoriOptions = [
+                'roti-kue' => 'Roti & Kue',
+                'makanan-berat' => 'Makanan Berat',
+                'minuman' => 'Minuman',
+                'paket-surplus' => 'Paket Surplus',
+            ];
+        }
 
         $rp = static fn ($nominal) => 'Rp ' . number_format((int) $nominal, 0, ',', '.');
 
         return view('mitra.produk', [
             'toko' => $toko,
             'produk' => $produk,
+            'kategori' => $kategoriOptions,
             'rp' => $rp,
         ]);
+    }
+
+    private function parseBatasCarbon($value, Carbon $reference): Carbon
+    {
+        if ($value instanceof Carbon) {
+            return $value->copy();
+        }
+
+        $str = trim((string) $value);
+        if ($str === '') {
+            return $reference->copy()->setTime(21, 0, 0);
+        }
+
+        if (preg_match('/^\d{1,2}:\d{2}(:\d{2})?$/', $str)) {
+            $parts = explode(':', $str);
+            $jam = (int) ($parts[0] ?? 21);
+            $menit = (int) ($parts[1] ?? 0);
+            $detik = (int) ($parts[2] ?? 0);
+
+            return $reference->copy()->setTime($jam, $menit, $detik);
+        }
+
+        try {
+            return Carbon::parse($str);
+        } catch (\Throwable) {
+            return $reference->copy()->setTime(21, 0, 0);
+        }
     }
 
     public function produkStore(Request $request)
