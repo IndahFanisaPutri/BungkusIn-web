@@ -265,6 +265,39 @@ class DashboardController
             return back()->with('success', 'Pengajuan penarikan dana sebesar Rp ' . number_format($jumlah, 0, ',', '.') . ' berhasil dikirim.');
         }
 
+        if ($aksi === 'balas-ulasan') {
+            $validated = $request->validate([
+                'id' => ['required'],
+                'balasan' => ['required', 'string', 'min:3', 'max:300'],
+            ]);
+
+            $toko = $this->resolveToko($request);
+            $reviewTable = Schema::hasTable('reviews') ? 'reviews' : (Schema::hasTable('ulasan') ? 'ulasan' : null);
+
+            if ($reviewTable) {
+                $query = DB::table($reviewTable)->where('id', $validated['id']);
+                if ($toko && Schema::hasColumn($reviewTable, 'store_id')) {
+                    $query->where('store_id', $toko->id);
+                }
+
+                $updates = [];
+                foreach (['balasan', 'reply', 'store_reply'] as $col) {
+                    if (Schema::hasColumn($reviewTable, $col)) {
+                        $updates[$col] = trim($validated['balasan']);
+                        break;
+                    }
+                }
+                if (Schema::hasColumn($reviewTable, 'updated_at')) {
+                    $updates['updated_at'] = now();
+                }
+                if (! empty($updates)) {
+                    $query->update($updates);
+                }
+            }
+
+            return back()->with('success', 'Balasan ulasan berhasil disimpan.');
+        }
+
         return back()->with('error', 'Aksi tidak dikenali.');
     }
 
@@ -433,8 +466,48 @@ class DashboardController
 
     public function ulasan(Request $request)
     {
+        $toko = $this->resolveToko($request);
+        $rows = collect();
+
+        $reviewTable = Schema::hasTable('reviews') ? 'reviews' : (Schema::hasTable('ulasan') ? 'ulasan' : null);
+        if ($reviewTable) {
+            $query = DB::table($reviewTable);
+            if ($toko && Schema::hasColumn($reviewTable, 'store_id')) {
+                $query->where('store_id', $toko->id);
+            }
+            $rows = $query->orderByDesc('id')->get();
+        }
+
+        $ulasan = $rows->map(function ($r) {
+            $rating = max(1, min(5, (int) ($r->rating ?? $r->bintang ?? 5)));
+            $balasan = $r->balasan ?? $r->reply ?? $r->store_reply ?? null;
+
+            return (object) [
+                'id' => $r->id,
+                'pembeli' => (string) ($r->pembeli ?? $r->customer_name ?? $r->nama ?? 'Pembeli'),
+                'produk' => (string) ($r->produk ?? $r->product_name ?? $r->item ?? 'Paket Surplus'),
+                'rating' => $rating,
+                'komentar' => (string) ($r->komentar ?? $r->comment ?? $r->ulasan ?? ''),
+                'balasan' => $balasan !== '' ? $balasan : null,
+                'tanggal' => ! empty($r->created_at) ? Carbon::parse($r->created_at) : now(),
+            ];
+        })->values();
+
+        $distribusi = [
+            5 => $ulasan->where('rating', 5)->count(),
+            4 => $ulasan->where('rating', 4)->count(),
+            3 => $ulasan->where('rating', 3)->count(),
+            2 => $ulasan->where('rating', 2)->count(),
+            1 => $ulasan->where('rating', 1)->count(),
+        ];
+
+        $rata = $ulasan->count() > 0 ? round($ulasan->avg('rating'), 1) : 0.0;
+
         return view('mitra.ulasan', [
-            'toko' => $this->resolveToko($request),
+            'toko' => $toko,
+            'ulasan' => $ulasan,
+            'rata' => $rata,
+            'distribusi' => $distribusi,
         ]);
     }
 
