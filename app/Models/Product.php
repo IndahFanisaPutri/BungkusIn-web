@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -103,6 +104,11 @@ class Product extends Model
         return $this->hasMany(OrderItem::class);
     }
 
+    public function scopeListed(Builder $query): Builder
+    {
+        return $query->where('is_active', true);
+    }
+
     public function getCategoryNameAttribute(): string
     {
         return self::CATEGORIES[$this->category] ?? Str::headline((string) $this->category);
@@ -149,5 +155,19 @@ class Product extends Model
     public function effectivePickupDeadline(?Carbon $reference = null): ?Carbon
     {
         return $this->normalizedPickupDeadline($reference);
+    }
+
+    public function isAvailableForOrder(?Carbon $reference = null): bool
+    {
+        if (! (bool) $this->is_active || (int) $this->stock <= 0) {
+            return false;
+        }
+
+        $deadline = $this->effectivePickupDeadline($reference);
+        if (! $deadline) {
+            return true;
+        }
+
+        return self::currentTime($reference)->lessThanOrEqualTo($deadline);
     }
 }
