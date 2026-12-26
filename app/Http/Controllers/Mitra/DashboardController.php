@@ -382,6 +382,14 @@ class DashboardController
             }
         }
 
+        $kategoriOptionsMap = [
+            'roti-pastry' => 'Roti & Pastry',
+            'roti-kue' => 'Roti & Kue',
+            'makanan-berat' => 'Makanan Berat',
+            'minuman' => 'Minuman',
+            'paket-surplus' => 'Paket Surplus',
+        ];
+
         if (Schema::hasTable('products')) {
             $query = DB::table('products');
             if ($toko && Schema::hasColumn('products', 'store_id')) {
@@ -392,7 +400,7 @@ class DashboardController
 
         $now = now();
 
-        $produk = $rows->map(function ($p) use ($toko, $kategoriMap, $now) {
+        $produk = $rows->map(function ($p) use ($toko, $kategoriMap, $kategoriOptionsMap, $now) {
             $tayangRaw = $p->tayang ?? $p->is_published ?? $p->is_active ?? $p->active ?? true;
             $tayang = filter_var($tayangRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
             if ($tayang === null) {
@@ -400,12 +408,21 @@ class DashboardController
             }
 
             $stok = (int) ($p->stok ?? $p->stock ?? 0);
+
             $fotoRaw = $p->foto ?? $p->photo ?? $p->image ?? $p->thumbnail ?? null;
             $foto = null;
             if (! empty($fotoRaw)) {
-                $foto = str_starts_with((string) $fotoRaw, 'http')
-                    ? (string) $fotoRaw
-                    : asset('storage/' . ltrim((string) $fotoRaw, '/'));
+                $fotoStr = trim((string) $fotoRaw);
+                if (str_starts_with($fotoStr, 'http://') || str_starts_with($fotoStr, 'https://')) {
+                    $foto = $fotoStr;
+                } else {
+                    $clean = ltrim($fotoStr, '/');
+                    if (str_starts_with($clean, 'storage/') || str_starts_with($clean, 'images/') || str_starts_with($clean, 'img/')) {
+                        $foto = asset($clean);
+                    } else {
+                        $foto = asset('storage/' . $clean);
+                    }
+                }
             }
 
             $batasRaw = $p->batas_ambil ?? $p->pickup_end ?? ($toko->pickup_end ?? ($toko->pickup_akhir ?? '21:00'));
@@ -425,16 +442,51 @@ class DashboardController
                 $sisaLabel = $sisaMenit . ' m lagi';
             }
 
-            $hargaNormal = (int) ($p->harga_normal ?? $p->original_price ?? $p->price_original ?? $p->price ?? 0);
-            $hargaDiskon = (int) ($p->harga_diskon ?? $p->harga_jual ?? $p->discount_price ?? $p->harga ?? $p->price ?? $hargaNormal);
-            $persenDiskon = isset($p->persen_diskon)
-                ? (int) $p->persen_diskon
-                : ($hargaNormal > 0 ? max(0, min(100, (int) round((($hargaNormal - $hargaDiskon) / $hargaNormal) * 100))) : 0);
+            $rawNormal = $p->harga_normal ?? $p->original_price ?? $p->price_original ?? $p->harga_asli ?? null;
+            $rawDiskon = $p->harga_diskon ?? $p->discount_price ?? $p->discounted_price ?? $p->harga_jual ?? null;
+            $rawPrice = $p->harga ?? $p->price ?? null;
+            $rawPersen = $p->persen_diskon ?? $p->discount_percent ?? $p->diskon_persen ?? $p->diskon ?? null;
+
+            if ($rawNormal !== null) {
+                $hargaNormal = (int) $rawNormal;
+            } elseif ($rawPrice !== null && $rawDiskon !== null && (int) $rawPrice > (int) $rawDiskon) {
+                $hargaNormal = (int) $rawPrice;
+            } else {
+                $hargaNormal = (int) ($rawPrice ?? $rawDiskon ?? 0);
+            }
+
+            if ($rawDiskon !== null) {
+                $hargaDiskon = (int) $rawDiskon;
+            } elseif ($rawPersen !== null && (int) $rawPersen > 0 && $hargaNormal > 0) {
+                $persenTmp = max(0, min(100, (int) $rawPersen));
+                $hargaDiskon = (int) max(0, round(($hargaNormal * (100 - $persenTmp) / 100) / 100) * 100);
+            } elseif ($rawPrice !== null && $hargaNormal > 0 && (int) $rawPrice < $hargaNormal) {
+                $hargaDiskon = (int) $rawPrice;
+            } else {
+                $hargaDiskon = $hargaNormal;
+            }
+
+            if ($rawPersen !== null && is_numeric($rawPersen)) {
+                $persenDiskon = max(0, min(100, (int) round((float) $rawPersen)));
+            } elseif ($hargaNormal > 0 && $hargaDiskon < $hargaNormal) {
+                $persenDiskon = max(0, min(100, (int) round((($hargaNormal - $hargaDiskon) / $hargaNormal) * 100)));
+            } else {
+                $persenDiskon = 0;
+            }
+
+            if ($persenDiskon > 0 && $hargaDiskon >= $hargaNormal && $hargaNormal > 0) {
+                $hargaDiskon = (int) max(0, round(($hargaNormal * (100 - $persenDiskon) / 100) / 100) * 100);
+            }
 
             $kategoriId = $p->category_id ?? $p->kategori_id ?? null;
             $kategoriDariRelasi = ($kategoriId !== null && isset($kategoriMap[$kategoriId])) ? $kategoriMap[$kategoriId] : null;
-            $kategoriNama = (string) ($p->kategori ?? $p->category ?? $p->category_name ?? $kategoriDariRelasi ?? 'Paket Surplus');
-            $kategoriSlug = (string) ($p->kategori_slug ?? ($kategoriId !== null ? (string) $kategoriId : Str::slug($kategoriNama)));
+            $kategoriRaw = (string) ($p->kategori ?? $p->category ?? $p->category_name ?? $kategoriDariRelasi ?? 'Paket Surplus');
+            $kategoriSlug = (string) ($p->kategori_slug ?? ($kategoriId !== null ? (string) $kategoriId : Str::slug($kategoriRaw)));
+
+            $kategoriNama = $kategoriDariRelasi
+                ?? ($kategoriOptionsMap[strtolower($kategoriRaw)] ?? (str_contains($kategoriRaw, '-') && ! str_contains($kategoriRaw, ' ')
+                    ? Str::title(str_replace('-', ' & ', $kategoriRaw))
+                    : $kategoriRaw));
 
             return (object) [
                 'id' => $p->id,
@@ -462,12 +514,7 @@ class DashboardController
                 $kategoriOptions[(string) $id] = (string) $nama;
             }
         } else {
-            $kategoriOptions = [
-                'roti-kue' => 'Roti & Kue',
-                'makanan-berat' => 'Makanan Berat',
-                'minuman' => 'Minuman',
-                'paket-surplus' => 'Paket Surplus',
-            ];
+            $kategoriOptions = $kategoriOptionsMap;
         }
 
         $rp = static fn ($nominal) => 'Rp ' . number_format((int) $nominal, 0, ',', '.');
