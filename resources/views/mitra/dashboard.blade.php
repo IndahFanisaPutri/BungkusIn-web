@@ -73,36 +73,79 @@
             align-items: center;
             justify-content: space-between;
             gap: 16px;
-            border-radius: 20px;
+            border-radius: 18px;
             padding: 18px 22px;
-            border: 1px solid #a7f3d0;
+            border: 1px solid #9ae6c3;
             background: #e9f9f1;
         }
         .dash-banner.is-closed {
             border-color: #e7e5e4;
             background: #f5f5f4;
         }
+        .dash-banner-title {
+            margin: 0;
+            font-size: 18px;
+            font-weight: 800;
+            letter-spacing: -0.02em;
+            color: #1c1917;
+        }
+        .dash-banner-sub {
+            margin: 4px 0 0;
+            font-size: 13px;
+            color: #57534e;
+        }
         .dash-badge-aktif {
             display: inline-flex;
             align-items: center;
-            border-radius: 6px;
-            background: #059669;
+            border-radius: 5px;
+            background: #009a5a;
             color: #ffffff;
             padding: 2px 7px;
-            font-size: 10.5px;
+            font-size: 10px;
             font-weight: 800;
-            letter-spacing: 0.04em;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
         }
         .dash-badge-nonaktif {
             display: inline-flex;
             align-items: center;
-            border-radius: 6px;
+            border-radius: 5px;
             background: #78716c;
             color: #ffffff;
             padding: 2px 7px;
-            font-size: 10.5px;
+            font-size: 10px;
             font-weight: 800;
-            letter-spacing: 0.04em;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+        }
+        .dash-toggle-btn {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            width: 56px;
+            height: 30px;
+            padding: 3px;
+            border: 0;
+            border-radius: 9999px;
+            cursor: pointer;
+            transition: background-color 0.2s ease;
+            flex-shrink: 0;
+        }
+        .dash-toggle-btn.is-on {
+            background: #009a5a !important;
+            justify-content: flex-end;
+        }
+        .dash-toggle-btn.is-off {
+            background: #d6d3d1 !important;
+            justify-content: flex-start;
+        }
+        .dash-toggle-knob {
+            width: 24px;
+            height: 24px;
+            border-radius: 9999px;
+            background: #ffffff;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+            display: block;
         }
         .dash-kpi-grid {
             display: grid;
@@ -120,12 +163,46 @@
             }
         }
         .dash-kpi-card {
-            border-radius: 20px;
+            border-radius: 18px;
             border: 1px solid #ebe7e0;
             background: #ffffff;
             padding: 20px 22px;
-            box-shadow: 0 6px 20px rgba(15, 23, 42, 0.03);
+            box-shadow: 0 4px 16px rgba(15, 23, 42, 0.03);
             min-width: 0;
+        }
+        .dash-kpi-label {
+            margin: 0;
+            font-size: 12.5px;
+            font-weight: 700;
+            color: #292524;
+        }
+        .dash-kpi-row {
+            margin-top: 14px;
+            display: flex;
+            align-items: baseline;
+            gap: 6px;
+        }
+        .dash-kpi-val {
+            font-size: 30px;
+            font-weight: 800;
+            letter-spacing: -0.025em;
+            color: #1c1917;
+            line-height: 1;
+            font-variant-numeric: tabular-nums;
+        }
+        .dash-kpi-unit {
+            font-size: 12.5px;
+            font-weight: 500;
+            color: #78716c;
+        }
+        .dash-kpi-note {
+            margin: 12px 0 0;
+            font-size: 12px;
+            color: #78716c;
+        }
+        .dash-kpi-note.is-stok {
+            color: #009a5a !important;
+            font-weight: 600;
         }
         .dash-bottom-grid {
             display: grid;
@@ -139,34 +216,134 @@
             }
         }
         .dash-validasi-card {
-            border-radius: 22px;
+            border-radius: 20px;
             border: 1px solid #fed7aa;
             background: #fffdfb;
             padding: 24px;
-            box-shadow: 0 6px 20px rgba(15, 23, 42, 0.03);
+            box-shadow: 0 4px 16px rgba(15, 23, 42, 0.03);
         }
         .dash-menunggu-card {
-            border-radius: 22px;
+            border-radius: 20px;
             border: 1px solid #ebe7e0;
             background: #ffffff;
             padding: 24px;
-            box-shadow: 0 6px 20px rgba(15, 23, 42, 0.03);
+            box-shadow: 0 4px 16px rgba(15, 23, 42, 0.03);
             display: flex;
             flex-direction: column;
+        }
+        .dash-panel-title {
+            margin: 0;
+            font-size: 18px;
+            font-weight: 800;
+            color: #1c1917;
+        }
+        .dash-panel-sub {
+            margin: 4px 0 0;
+            font-size: 12.5px;
+            color: #78716c;
+            line-height: 1.45;
+        }
+        .dash-btn-scan {
+            margin-top: 20px;
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            border-radius: 12px;
+            border: 1px solid #fdba74 !important;
+            background: #ffffff !important;
+            color: #ea580c !important;
+            padding: 12px 16px;
+            font-size: 13.5px;
+            font-weight: 700;
+            font-family: inherit;
+            cursor: pointer;
+        }
+        .dash-btn-scan:hover {
+            background: #fff7ed !important;
+        }
+        .dash-input-label {
+            display: block;
+            font-size: 10.5px;
+            font-weight: 800;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            color: #78716c;
+        }
+        .dash-code-input {
+            margin-top: 8px;
+            width: 100%;
+            box-sizing: border-box;
+            border-radius: 12px;
+            border: 1px solid #e7e5e4 !important;
+            background: #ffffff !important;
+            color: #1c1917 !important;
+            padding: 11px 14px;
+            font-size: 13.5px;
+            font-family: inherit;
+            outline: none;
+        }
+        .dash-code-input::placeholder {
+            color: #a8a29e;
+        }
+        .dash-code-input:focus {
+            border-color: #ea580c !important;
+            box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.14);
+        }
+        .dash-btn-validasi {
+            width: 100%;
+            border: 0 !important;
+            border-radius: 12px;
+            background: #ea580c !important;
+            color: #ffffff !important;
+            padding: 12px 16px;
+            font-size: 13.5px;
+            font-weight: 700;
+            font-family: inherit;
+            cursor: pointer;
+            box-shadow: 0 4px 12px rgba(234, 88, 12, 0.25);
+        }
+        .dash-btn-validasi:hover {
+            background: #c2410c !important;
+        }
+        .dash-link-semua {
+            font-size: 12.5px;
+            font-weight: 700;
+            color: #ea580c !important;
+            text-decoration: none;
+            white-space: nowrap;
+        }
+        .dash-link-semua:hover {
+            text-decoration: underline;
         }
         .dash-empty-box {
             margin-top: 20px;
             flex: 1;
-            min-height: 230px;
+            min-height: 235px;
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: center;
             text-align: center;
-            border-radius: 18px;
+            border-radius: 16px;
             border: 1px solid #f0ece6;
             background: #faf9f7;
             padding: 32px 20px;
+        }
+        .dash-btn-validasi-row {
+            border: 0 !important;
+            border-radius: 8px;
+            background: #009a5a !important;
+            color: #ffffff !important;
+            padding: 8px 16px;
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+        .dash-btn-validasi-row:hover {
+            background: #00824c !important;
         }
     </style>
 
@@ -175,14 +352,14 @@
         <div class="dash-banner {{ $buka ? '' : 'is-closed' }}">
             <div>
                 <div class="flex flex-wrap items-center gap-2.5">
-                    <h2 class="text-[18px] font-extrabold tracking-tight text-stone-900">
+                    <h2 class="dash-banner-title">
                         {{ $buka ? 'Toko Sedang BUKA' : 'Toko Sedang TUTUP' }}
                     </h2>
                     <span class="{{ $buka ? 'dash-badge-aktif' : 'dash-badge-nonaktif' }}">
                         {{ $buka ? 'AKTIF' : 'NONAKTIF' }}
                     </span>
                 </div>
-                <p class="mt-1 text-[13.5px] text-stone-600">
+                <p class="dash-banner-sub">
                     {{ $buka
                         ? 'Produk surplus tampil di katalog dan dapat dipesan pembeli.'
                         : 'Produk surplus disembunyikan sementara dari katalog hingga toko dibuka kembali.' }}
@@ -194,9 +371,8 @@
                 <input type="hidden" name="status" value="{{ $buka ? 'tutup' : 'buka' }}">
                 <button type="submit"
                         aria-label="{{ $buka ? 'Tutup Toko' : 'Buka Toko' }}"
-                        style="background: {{ $buka ? '#059669' : '#d6d3d1' }};"
-                        class="relative inline-flex h-8 w-14 shrink-0 cursor-pointer items-center rounded-full p-1 transition {{ $buka ? 'justify-end' : 'justify-start' }}">
-                    <span class="h-6 w-6 rounded-full bg-white shadow-xs transition"></span>
+                        class="dash-toggle-btn {{ $buka ? 'is-on' : 'is-off' }}">
+                    <span class="dash-toggle-knob"></span>
                 </button>
             </form>
         </div>
@@ -219,18 +395,16 @@
         <div class="dash-kpi-grid">
             @foreach ($kpiCards as $k)
                 <div data-kpi-key="{{ $k['key'] }}" class="dash-kpi-card">
-                    <p class="text-[12.5px] font-bold text-stone-800">{{ $k['label'] }}</p>
+                    <p class="dash-kpi-label">{{ $k['label'] }}</p>
 
-                    <div class="mt-3.5 flex items-baseline gap-1.5">
-                        <span data-kpi-nilai class="text-[30px] font-extrabold tracking-tight text-stone-900 tabular-nums leading-none">
-                            {{ $k['nilai'] }}
-                        </span>
+                    <div class="dash-kpi-row">
+                        <span data-kpi-nilai class="dash-kpi-val">{{ $k['nilai'] }}</span>
                         @if (!empty($k['satuan']))
-                            <span data-kpi-satuan class="text-[12.5px] font-medium text-stone-500">{{ $k['satuan'] }}</span>
+                            <span data-kpi-satuan class="dash-kpi-unit">{{ $k['satuan'] }}</span>
                         @endif
                     </div>
 
-                    <p data-kpi-catatan class="mt-3 text-[12px] {{ $k['is_stok'] ? 'font-semibold text-[#059669]' : 'text-stone-500' }}">
+                    <p data-kpi-catatan class="dash-kpi-note {{ $k['is_stok'] ? 'is-stok' : '' }}">
                         {{ $k['catatan'] }}
                     </p>
                 </div>
@@ -240,14 +414,12 @@
         {{-- Bagian Bawah: Validasi Tiket Pick-Up (Kiri) & Menunggu Diambil (Kanan) --}}
         <div class="dash-bottom-grid">
             <div class="dash-validasi-card">
-                <h2 class="text-[18px] font-extrabold text-stone-900">Validasi Tiket Pick-Up</h2>
-                <p class="mt-1 text-[12.5px] leading-relaxed text-stone-500">
+                <h2 class="dash-panel-title">Validasi Tiket Pick-Up</h2>
+                <p class="dash-panel-sub">
                     Scan QR Code pembeli atau masukkan kode tiket sebelum menyerahkan makanan.
                 </p>
 
-                <button type="button"
-                        id="btn-scan-qr-kamera"
-                        class="mt-5 flex w-full items-center justify-center gap-2 rounded-xl border border-[#fdba74] bg-white px-4 py-3 text-[13.5px] font-bold text-[#ea580c] transition hover:bg-orange-50">
+                <button type="button" id="btn-scan-qr-kamera" class="dash-btn-scan">
                     <span aria-hidden="true">⛶</span>
                     <span>Scan QR via Kamera</span>
                 </button>
@@ -267,7 +439,7 @@
                     <input type="hidden" name="aksi" value="validasi-tiket">
 
                     <div>
-                        <label for="kode_tiket_input" class="block text-[11px] font-extrabold uppercase tracking-wider text-stone-500">
+                        <label for="kode_tiket_input" class="dash-input-label">
                             ATAU KETIK KODE / ALAT SCAN
                         </label>
                         <input type="text"
@@ -276,14 +448,13 @@
                                value="{{ old('kode') }}"
                                placeholder="Contoh: BKS-8841"
                                required
-                               class="mt-2 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-[#ea580c] focus:outline-none">
+                               class="dash-code-input">
                         @error('kode')
                             <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
                         @enderror
                     </div>
 
-                    <button type="submit"
-                            class="w-full rounded-xl bg-[#ea580c] px-4 py-3 text-[13.5px] font-bold text-white shadow-2xs transition hover:bg-[#c2410c]">
+                    <button type="submit" class="dash-btn-validasi">
                         Validasi Tiket
                     </button>
 
@@ -296,11 +467,10 @@
             <div class="dash-menunggu-card">
                 <div class="flex items-start justify-between gap-3">
                     <div>
-                        <h2 class="text-[18px] font-extrabold text-stone-900">Menunggu Diambil</h2>
-                        <p class="mt-0.5 text-[12.5px] text-stone-500">Pesanan terbaru yang belum diserahkan.</p>
+                        <h2 class="dash-panel-title">Menunggu Diambil</h2>
+                        <p class="dash-panel-sub">Pesanan terbaru yang belum diserahkan.</p>
                     </div>
-                    <a href="{{ $pesananRoute }}"
-                       class="shrink-0 text-[12.5px] font-bold text-[#ea580c] hover:text-[#c2410c] hover:underline">
+                    <a href="{{ $pesananRoute }}" class="dash-link-semua">
                         Semua pesanan →
                     </a>
                 </div>
@@ -333,7 +503,7 @@
 
                                     <button type="button"
                                             data-validasi-kode="{{ $row->kode }}"
-                                            class="btn-validasi-cepat shrink-0 rounded-lg bg-[#059669] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#047857]">
+                                            class="btn-validasi-cepat dash-btn-validasi-row">
                                         Validasi
                                     </button>
                                 </div>
@@ -418,7 +588,7 @@
                     </div>
                     <button type="button"
                             data-validasi-kode="${escapeHtml(row.kode)}"
-                            class="btn-validasi-cepat shrink-0 rounded-lg bg-[#059669] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#047857]">
+                            class="btn-validasi-cepat dash-btn-validasi-row">
                         Validasi
                     </button>
                 </div>
