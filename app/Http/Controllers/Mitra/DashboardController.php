@@ -50,6 +50,23 @@ class DashboardController extends RoutingController
         $pesanan = $this->dataPesanan($toko);
         $produk = $toko->products()->latest()->get();
 
+        $menunggu = $pesanan
+            ->where('status_ambil', 'menunggu')
+            ->where('bayar', 'settlement')
+            ->map(function ($item) {
+                return (object) [
+                    'id'          => $item['id'] ?? null,
+                    'kode'        => $item['kode'] ?? ('ORD-'.($item['id'] ?? '0')),
+                    'pembeli'     => $item['pembeli'] ?? 'Pembeli',
+                    'produk'      => $item['produk'] ?? 'Paket Surplus',
+                    'jumlah'      => (int) ($item['jumlah'] ?? 1),
+                    'total'       => (float) ($item['total'] ?? 0),
+                    'batas_ambil' => $item['batas_ambil'] ?? '-',
+                    'status_ambil'=> $item['status_ambil'] ?? 'menunggu',
+                ];
+            })
+            ->values();
+
         $totalProduk = $produk->count();
         $stokTersedia = (int) $produk->sum('stock');
         $pesananHariIni = $pesanan->filter(function ($item) {
@@ -67,7 +84,7 @@ class DashboardController extends RoutingController
 
         $komisi = $pendapatanKotor * (self::KOMISI_PERSEN / 100);
         $pendapatanBersih = max(0, $pendapatanKotor - $komisi);
-        $menungguAmbil = $pesanan->where('status_ambil', 'menunggu')->where('bayar', 'settlement')->count();
+        $menungguAmbil = $menunggu->count();
 
         $kpi = collect([
             (object) [
@@ -104,7 +121,11 @@ class DashboardController extends RoutingController
             'toko'             => $toko,
             'produk'           => $produk,
             'pesanan'          => $pesanan,
+            'menunggu'         => $menunggu,
             'kpi'              => $kpi,
+            'banks'            => self::BANK,
+            'minWithdraw'      => self::MIN_WITHDRAW,
+            'komisiPersen'     => self::KOMISI_PERSEN,
             'totalProduk'      => $totalProduk,
             'stokTersedia'     => $stokTersedia,
             'pesananHariIni'   => $pesananHariIni,
@@ -262,9 +283,22 @@ class DashboardController extends RoutingController
                     ? 'settlement'
                     : $statusBayar;
 
+                $kode = (string) ($order->order_code ?? $order->code ?? $order->invoice_number ?? ('ORD-'.$order->id));
+                $pembeli = (string) (
+                    $order->customer_name
+                    ?? $order->buyer_name
+                    ?? optional($order->user)->name
+                    ?? 'Pembeli'
+                );
+
                 return [
                     'id'           => $order->id,
+                    'kode'         => $kode,
+                    'pembeli'      => $pembeli,
+                    'produk'       => (string) ($order->product_name ?? 'Paket Surplus'),
+                    'jumlah'       => (int) ($order->quantity ?? $order->qty ?? 1),
                     'tanggal'      => $order->created_at ?? null,
+                    'batas_ambil'  => $order->pickup_deadline ?? $order->created_at ?? '-',
                     'total'        => (float) ($order->total_price ?? $order->total_amount ?? $order->grand_total ?? 0),
                     'bayar'        => $bayar,
                     'status_ambil' => (string) ($order->pickup_status ?? 'menunggu'),
