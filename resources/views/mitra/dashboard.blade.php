@@ -15,21 +15,132 @@
         $pesananRoute = \Illuminate\Support\Facades\Route::has('mitra.pesanan.index')
             ? route('mitra.pesanan.index')
             : '#';
+
+        $kpiList = collect($kpi ?? []);
     @endphp
 
-    <div class="space-y-6">
+    <style>
+        .dash-wrap {
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+        .dash-banner {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            border-radius: 20px;
+            padding: 18px 22px;
+            border: 1px solid #bbf7d0;
+            background: #eefaf3;
+        }
+        .dash-banner.is-closed {
+            border-color: #e7e5e4;
+            background: #f5f5f4;
+        }
+        .dash-badge-aktif {
+            display: inline-flex;
+            align-items: center;
+            border-radius: 6px;
+            background: #009a5a;
+            color: #ffffff;
+            padding: 2px 7px;
+            font-size: 10.5px;
+            font-weight: 800;
+            letter-spacing: 0.04em;
+        }
+        .dash-badge-nonaktif {
+            display: inline-flex;
+            align-items: center;
+            border-radius: 6px;
+            background: #78716c;
+            color: #ffffff;
+            padding: 2px 7px;
+            font-size: 10.5px;
+            font-weight: 800;
+            letter-spacing: 0.04em;
+        }
+        .dash-kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 16px;
+        }
+        @media (max-width: 1200px) {
+            .dash-kpi-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+        }
+        @media (max-width: 620px) {
+            .dash-kpi-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+        .dash-kpi-card {
+            border-radius: 20px;
+            border: 1px solid #ece8e1;
+            background: #ffffff;
+            padding: 20px 22px;
+            box-shadow: 0 6px 20px rgba(15, 23, 42, 0.03);
+            min-width: 0;
+        }
+        .dash-bottom-grid {
+            display: grid;
+            grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+            gap: 20px;
+            align-items: stretch;
+        }
+        @media (max-width: 1024px) {
+            .dash-bottom-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+        .dash-validasi-card {
+            border-radius: 22px;
+            border: 1px solid #fed7aa;
+            background: #fffdfb;
+            padding: 24px;
+            box-shadow: 0 6px 20px rgba(15, 23, 42, 0.03);
+        }
+        .dash-menunggu-card {
+            border-radius: 22px;
+            border: 1px solid #ece8e1;
+            background: #ffffff;
+            padding: 24px;
+            box-shadow: 0 6px 20px rgba(15, 23, 42, 0.03);
+            display: flex;
+            flex-direction: column;
+        }
+        .dash-empty-box {
+            margin-top: 20px;
+            flex: 1;
+            min-height: 220px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            border-radius: 18px;
+            border: 1px solid #f0ece6;
+            background: #faf9f7;
+            padding: 32px 20px;
+        }
+    </style>
+
+    <div class="dash-wrap">
         {{-- Banner Status Toko + Toggle Switch --}}
-        <div class="flex flex-col justify-between gap-4 rounded-2xl border px-5 py-4 sm:flex-row sm:items-center {{ $buka ? 'border-emerald-200 bg-emerald-50/70' : 'border-stone-200 bg-stone-100/80' }}">
+        <div class="dash-banner {{ $buka ? '' : 'is-closed' }}">
             <div>
                 <div class="flex flex-wrap items-center gap-2.5">
-                    <h2 class="text-lg font-extrabold tracking-tight text-stone-900">
+                    <h2 class="text-[18px] font-extrabold tracking-tight text-stone-900">
                         {{ $buka ? 'Toko Sedang BUKA' : 'Toko Sedang TUTUP' }}
                     </h2>
-                    <span class="rounded-md px-2 py-0.5 text-[11px] font-extrabold uppercase tracking-wide {{ $buka ? 'bg-emerald-600 text-white' : 'bg-stone-500 text-white' }}">
+                    <span class="{{ $buka ? 'dash-badge-aktif' : 'dash-badge-nonaktif' }}">
                         {{ $buka ? 'AKTIF' : 'NONAKTIF' }}
                     </span>
                 </div>
-                <p class="mt-1 text-sm text-stone-600">
+                <p class="mt-1 text-[13.5px] text-stone-600">
                     {{ $buka
                         ? 'Produk surplus tampil di katalog dan dapat dipesan pembeli.'
                         : 'Produk surplus disembunyikan sementara dari katalog hingga toko dibuka kembali.' }}
@@ -41,7 +152,8 @@
                 <input type="hidden" name="status" value="{{ $buka ? 'tutup' : 'buka' }}">
                 <button type="submit"
                         aria-label="{{ $buka ? 'Tutup Toko' : 'Buka Toko' }}"
-                        class="relative inline-flex h-8 w-14 shrink-0 cursor-pointer items-center rounded-full p-1 transition {{ $buka ? 'bg-emerald-600 justify-end' : 'bg-stone-300 justify-start' }}">
+                        style="background: {{ $buka ? '#009a5a' : '#d6d3d1' }};"
+                        class="relative inline-flex h-8 w-14 shrink-0 cursor-pointer items-center rounded-full p-1 transition {{ $buka ? 'justify-end' : 'justify-start' }}">
                     <span class="h-6 w-6 rounded-full bg-white shadow-xs transition"></span>
                 </button>
             </form>
@@ -63,26 +175,34 @@
         <div id="mitra-ajax-alert" class="hidden rounded-xl px-4 py-3 text-sm font-medium"></div>
 
         {{-- 4 Kartu KPI --}}
-        <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            @foreach ($kpi as $k)
+        <div class="dash-kpi-grid">
+            @foreach ($kpiList as $k)
                 @php
-                    $isStok = ($k->key ?? '') === 'stok';
+                    $key = $k->key ?? '';
+                    $isStok = in_array($key, ['stok', 'sisa_stok', 'stok_aktif'], true);
+                    $labelKpi = match ($key) {
+                        'terjual', 'porsi_terjual' => 'Porsi Terjual Hari Ini',
+                        'menunggu' => 'Menunggu Diambil',
+                        'pendapatan', 'pendapatan_bersih' => 'Pendapatan Bersih Hari Ini',
+                        'stok', 'sisa_stok', 'stok_aktif' => 'Sisa Stok Aktif',
+                        default => $k->label,
+                    };
                 @endphp
-                <div data-kpi-key="{{ $k->key }}" class="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs">
-                    <p class="text-xs font-bold text-stone-700">
-                        {{ $k->label }}
+                <div data-kpi-key="{{ $key }}" class="dash-kpi-card">
+                    <p class="text-[12.5px] font-bold text-stone-800">
+                        {{ $labelKpi }}
                     </p>
 
-                    <div class="mt-3 flex items-baseline gap-1.5">
-                        <span data-kpi-nilai class="text-3xl font-extrabold tracking-tight text-stone-900 tabular-nums">
+                    <div class="mt-3.5 flex items-baseline gap-1.5">
+                        <span data-kpi-nilai class="text-[30px] font-extrabold tracking-tight text-stone-900 tabular-nums leading-none">
                             {{ $k->nilai }}
                         </span>
                         @if (!empty($k->satuan))
-                            <span data-kpi-satuan class="text-xs font-medium text-stone-500">{{ $k->satuan }}</span>
+                            <span data-kpi-satuan class="text-[12.5px] font-medium text-stone-500">{{ $k->satuan }}</span>
                         @endif
                     </div>
 
-                    <p data-kpi-catatan class="mt-2.5 text-xs {{ $isStok ? 'font-semibold text-emerald-600' : 'text-stone-500' }}">
+                    <p data-kpi-catatan class="mt-3 text-[12px] {{ $isStok ? 'font-semibold text-[#009a5a]' : 'text-stone-500' }}">
                         {{ $k->catatan }}
                     </p>
                 </div>
@@ -90,17 +210,17 @@
         </div>
 
         {{-- Bagian Bawah: Validasi Tiket Pick-Up (Kiri) & Menunggu Diambil (Kanan) --}}
-        <div class="grid gap-6 lg:grid-cols-12">
+        <div class="dash-bottom-grid">
             {{-- Panel Kiri: Validasi Tiket Pick-Up --}}
-            <div class="rounded-2xl border border-orange-200/90 bg-[#FFFDF9] p-6 shadow-2xs lg:col-span-5">
-                <h2 class="text-lg font-extrabold text-stone-900">Validasi Tiket Pick-Up</h2>
-                <p class="mt-1 text-xs leading-relaxed text-stone-600">
+            <div class="dash-validasi-card">
+                <h2 class="text-[18px] font-extrabold text-stone-900">Validasi Tiket Pick-Up</h2>
+                <p class="mt-1 text-[12.5px] leading-relaxed text-stone-500">
                     Scan QR Code pembeli atau masukkan kode tiket sebelum menyerahkan makanan.
                 </p>
 
                 <button type="button"
                         id="btn-scan-qr-kamera"
-                        class="mt-5 flex w-full items-center justify-center gap-2 rounded-xl border border-orange-300 bg-white px-4 py-3 text-sm font-bold text-orange-600 transition hover:bg-orange-50">
+                        class="mt-5 flex w-full items-center justify-center gap-2 rounded-xl border border-[#fdba74] bg-white px-4 py-3 text-[13.5px] font-bold text-[#ea580c] transition hover:bg-orange-50">
                     <span aria-hidden="true">⛶</span>
                     <span>Scan QR via Kamera</span>
                 </button>
@@ -129,14 +249,14 @@
                                value="{{ old('kode') }}"
                                placeholder="Contoh: BKS-8841"
                                required
-                               class="mt-2 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:outline-none">
+                               class="mt-2 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-[#ea580c] focus:outline-none">
                         @error('kode')
                             <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
                         @enderror
                     </div>
 
                     <button type="submit"
-                            class="w-full rounded-xl bg-orange-600 px-4 py-3 text-sm font-bold text-white shadow-2xs transition hover:bg-orange-700">
+                            class="w-full rounded-xl bg-[#ea580c] px-4 py-3 text-[13.5px] font-bold text-white shadow-2xs transition hover:bg-[#c2410c]">
                         Validasi Tiket
                     </button>
 
@@ -147,54 +267,56 @@
             </div>
 
             {{-- Panel Kanan: Menunggu Diambil --}}
-            <div class="rounded-2xl border border-stone-200 bg-white p-6 shadow-2xs lg:col-span-7">
+            <div class="dash-menunggu-card">
                 <div class="flex items-start justify-between gap-3">
                     <div>
-                        <h2 class="text-lg font-extrabold text-stone-900">Menunggu Diambil</h2>
-                        <p class="mt-0.5 text-xs text-stone-500">Pesanan terbaru yang belum diserahkan.</p>
+                        <h2 class="text-[18px] font-extrabold text-stone-900">Menunggu Diambil</h2>
+                        <p class="mt-0.5 text-[12.5px] text-stone-500">Pesanan terbaru yang belum diserahkan.</p>
                     </div>
                     <a href="{{ $pesananRoute }}"
-                       class="shrink-0 text-xs font-bold text-orange-600 hover:text-orange-700 hover:underline">
+                       class="shrink-0 text-[12.5px] font-bold text-[#ea580c] hover:text-[#c2410c] hover:underline">
                         Semua pesanan →
                     </a>
                 </div>
 
-                <div id="daftar-menunggu-container" class="mt-5 divide-y divide-stone-100">
-                    @forelse ($menunggu as $row)
-                        @php
-                            $batasFormat = $row->batas_ambil instanceof \Carbon\Carbon
-                                ? $row->batas_ambil->format('H:i')
-                                : (string) $row->batas_ambil;
-                        @endphp
-                        <div class="flex items-center justify-between gap-4 py-4 first:pt-1 last:pb-1">
-                            <div class="min-w-0 space-y-1">
-                                <div class="flex flex-wrap items-center gap-2">
-                                    <span class="rounded-md border border-dashed border-stone-300 bg-stone-50 px-2 py-0.5 font-mono text-xs font-bold text-stone-800">
-                                        {{ $row->kode }}
-                                    </span>
-                                    <span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
-                                        Dibayar
-                                    </span>
-                                </div>
-                                <p class="text-sm font-extrabold text-stone-900">{{ $row->pembeli }}</p>
-                                <p class="text-xs text-stone-600">{{ $row->item }}</p>
-                                <p class="text-[11px] text-stone-400">
-                                    Batas ambil {{ $batasFormat }} · {{ $row->metode }}
-                                </p>
-                            </div>
+                <div id="daftar-menunggu-container" class="dash-empty-box">
+                    @if (!empty($menunggu) && count($menunggu) > 0)
+                        <div class="w-full divide-y divide-stone-100 text-left">
+                            @foreach ($menunggu as $row)
+                                @php
+                                    $batasFormat = $row->batas_ambil instanceof \Carbon\Carbon
+                                        ? $row->batas_ambil->format('H:i')
+                                        : (string) $row->batas_ambil;
+                                @endphp
+                                <div class="flex items-center justify-between gap-4 py-4 first:pt-1 last:pb-1">
+                                    <div class="min-w-0 space-y-1">
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <span class="rounded-md border border-dashed border-stone-300 bg-white px-2 py-0.5 font-mono text-xs font-bold text-stone-800">
+                                                {{ $row->kode }}
+                                            </span>
+                                            <span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                                                Dibayar
+                                            </span>
+                                        </div>
+                                        <p class="text-sm font-extrabold text-stone-900">{{ $row->pembeli }}</p>
+                                        <p class="text-xs text-stone-600">{{ $row->item }}</p>
+                                        <p class="text-[11px] text-stone-400">
+                                            Batas ambil {{ $batasFormat }} · {{ $row->metode }}
+                                        </p>
+                                    </div>
 
-                            <button type="button"
-                                    data-validasi-kode="{{ $row->kode }}"
-                                    class="btn-validasi-cepat shrink-0 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-700">
-                                Validasi
-                            </button>
+                                    <button type="button"
+                                            data-validasi-kode="{{ $row->kode }}"
+                                            class="btn-validasi-cepat shrink-0 rounded-lg bg-[#009a5a] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#00824c]">
+                                        Validasi
+                                    </button>
+                                </div>
+                            @endforeach
                         </div>
-                    @empty
-                        <div class="rounded-xl border border-dashed border-stone-200 bg-stone-50 px-5 py-10 text-center">
-                            <p class="text-sm font-bold text-stone-700">Tidak ada pesanan yang menunggu diambil</p>
-                            <p class="mt-1 text-xs text-stone-500">Pesanan baru yang sudah dibayar akan muncul otomatis di sini.</p>
-                        </div>
-                    @endforelse
+                    @else
+                        <p class="text-[14px] font-bold text-stone-700">Tidak ada pesanan yang menunggu diambil</p>
+                        <p class="mt-1 text-[12.5px] text-stone-500">Pesanan baru yang sudah dibayar akan muncul otomatis di sini.</p>
+                    @endif
                 </div>
             </div>
         </div>
@@ -242,12 +364,10 @@
         const renderMenunggu = (items) => {
             if (!listContainer) return;
             if (!Array.isArray(items) || items.length === 0) {
-                listContainer.className = 'mt-5';
+                listContainer.className = 'dash-empty-box';
                 listContainer.innerHTML = `
-                    <div class="rounded-xl border border-dashed border-stone-200 bg-stone-50 px-5 py-10 text-center">
-                        <p class="text-sm font-bold text-stone-700">Tidak ada pesanan yang menunggu diambil</p>
-                        <p class="mt-1 text-xs text-stone-500">Pesanan baru yang sudah dibayar akan muncul otomatis di sini.</p>
-                    </div>
+                    <p class="text-[14px] font-bold text-stone-700">Tidak ada pesanan yang menunggu diambil</p>
+                    <p class="mt-1 text-[12.5px] text-stone-500">Pesanan baru yang sudah dibayar akan muncul otomatis di sini.</p>
                 `;
                 return;
             }
@@ -272,7 +392,7 @@
                     </div>
                     <button type="button"
                             data-validasi-kode="${escapeHtml(row.kode)}"
-                            class="btn-validasi-cepat shrink-0 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-700">
+                            class="btn-validasi-cepat shrink-0 rounded-lg bg-[#009a5a] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#00824c]">
                         Validasi
                     </button>
                 </div>
