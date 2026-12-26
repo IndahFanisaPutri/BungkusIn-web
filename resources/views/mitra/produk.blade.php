@@ -3,7 +3,7 @@
 @section('title', 'Produk & Stok Surplus')
 
 @php
-    $placeholderFoto = asset('images/placeholder-product.png');
+    $placeholderFoto = asset('images/hero-food.jpg');
 @endphp
 
 @section('content')
