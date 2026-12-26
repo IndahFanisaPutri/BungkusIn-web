@@ -67,27 +67,36 @@ class DashboardController extends RoutingController
 
         $komisi = $pendapatanKotor * (self::KOMISI_PERSEN / 100);
         $pendapatanBersih = max(0, $pendapatanKotor - $komisi);
+        $menungguAmbil = $pesanan->where('status_ambil', 'menunggu')->where('bayar', 'settlement')->count();
 
         $kpi = collect([
             (object) [
-                'key'   => 'produk',
-                'label' => 'Paket Aktif',
-                'nilai' => number_format($totalProduk, 0, ',', '.'),
+                'key'     => 'produk',
+                'label'   => 'Paket Aktif',
+                'nilai'   => number_format($totalProduk, 0, ',', '.'),
+                'satuan'  => 'paket',
+                'catatan' => $totalProduk > 0 ? 'Siap ditawarkan ke pembeli' : 'Belum ada paket aktif',
             ],
             (object) [
-                'key'   => 'stok',
-                'label' => 'Total Stok',
-                'nilai' => number_format($stokTersedia, 0, ',', '.'),
+                'key'     => 'stok',
+                'label'   => 'Total Stok',
+                'nilai'   => number_format($stokTersedia, 0, ',', '.'),
+                'satuan'  => 'porsi',
+                'catatan' => $stokTersedia > 0 ? 'Stok tersinkron dengan katalog' : 'Stok habis, segera tambah',
             ],
             (object) [
-                'key'   => 'pesanan',
-                'label' => 'Pesanan Hari Ini',
-                'nilai' => number_format($pesananHariIni, 0, ',', '.'),
+                'key'     => 'pesanan',
+                'label'   => 'Pesanan Hari Ini',
+                'nilai'   => number_format($pesananHariIni, 0, ',', '.'),
+                'satuan'  => 'pesanan',
+                'catatan' => $menungguAmbil > 0 ? "{$menungguAmbil} menunggu pick-up" : 'Tidak ada antrean pick-up',
             ],
             (object) [
-                'key'   => 'pendapatan',
-                'label' => 'Pendapatan Bersih',
-                'nilai' => 'Rp '.number_format($pendapatanBersih, 0, ',', '.'),
+                'key'     => 'pendapatan',
+                'label'   => 'Pendapatan Bersih',
+                'nilai'   => 'Rp '.number_format($pendapatanBersih, 0, ',', '.'),
+                'satuan'  => '',
+                'catatan' => 'Setelah komisi '.self::KOMISI_PERSEN.'%',
             ],
         ]);
 
