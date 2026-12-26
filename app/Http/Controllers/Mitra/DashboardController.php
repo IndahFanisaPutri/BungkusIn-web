@@ -2,13 +2,12 @@
 
 namespace App\Http\Controllers\Mitra;
 
-use App\Http\Controllers\Controller;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
-class DashboardController extends Controller
+class DashboardController
 {
     public function index(Request $request)
     {
