@@ -5,22 +5,17 @@ namespace App\Http\Controllers\Mitra;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\Store;
-use App\Models\StoreReview;
 use Carbon\Carbon;
 use Illuminate\Contracts\View\View as ViewContract;
-use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Controller as RoutingController;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\View;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class DashboardController extends RoutingController
@@ -211,11 +206,24 @@ class DashboardController extends RoutingController
             return collect();
         }
 
-        return Order::query()
-            ->where('store_id', $toko->id)
-            ->latest()
-            ->get()
-            ->map(function ($order) {
+        try {
+            $query = Order::query();
+
+            if (Schema::hasColumn('orders', 'store_id')) {
+                $query->where('store_id', $toko->id);
+            } elseif (Schema::hasColumn('orders', 'merchant_id')) {
+                $query->where('merchant_id', $toko->id);
+            } elseif (method_exists(Order::class, 'items') && Schema::hasTable('order_items') && Schema::hasColumn('order_items', 'product_id')) {
+                $query->whereHas('items.product', fn ($q) => $q->where('store_id', $toko->id));
+            } else {
+                return collect();
+            }
+
+            if (Schema::hasColumn('orders', 'created_at')) {
+                $query->latest('created_at');
+            }
+
+            return $query->get()->map(function ($order) {
                 $statusBayar = strtolower((string) ($order->payment_status ?? $order->status ?? 'pending'));
                 $bayar = in_array($statusBayar, ['settlement', 'capture', 'paid', 'lunas', 'success'], true)
                     ? 'settlement'
@@ -223,12 +231,15 @@ class DashboardController extends RoutingController
 
                 return [
                     'id'           => $order->id,
-                    'tanggal'      => $order->created_at,
+                    'tanggal'      => $order->created_at ?? null,
                     'total'        => (float) ($order->total_price ?? $order->total_amount ?? $order->grand_total ?? 0),
                     'bayar'        => $bayar,
                     'status_ambil' => (string) ($order->pickup_status ?? 'menunggu'),
                 ];
             });
+        } catch (\Throwable) {
+            return collect();
+        }
     }
 
     private function validasiInputProduk(Request $request): array
