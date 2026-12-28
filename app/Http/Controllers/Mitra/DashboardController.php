@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Mitra;
 
 use Carbon\Carbon;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -371,7 +372,16 @@ class DashboardController
                 }
 
                 if (! empty($updates)) {
-                    DB::table('stores')->where('id', $toko->id)->update($updates);
+                    try {
+                        DB::table('stores')->where('id', $toko->id)->update($updates);
+                    } catch (QueryException) {
+                        unset($updates['photo'], $updates['foto'], $updates['image'], $updates['avatar']);
+                        if (! empty($updates)) {
+                            DB::table('stores')->where('id', $toko->id)->update($updates);
+                        }
+
+                        return back()->with('error', 'Profil tersimpan, tetapi foto gagal disimpan karena ukuran kolom foto di database masih terbatas.');
+                    }
                 }
             }
 
