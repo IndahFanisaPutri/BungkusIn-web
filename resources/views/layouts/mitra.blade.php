@@ -26,7 +26,12 @@
     <x-toast />
 
     @php
-        // Variabel $namaToko, $fotoToko, $tokoBuka, $perluDiambil disuplai oleh View::composer di DashboardController.
+        $namaTokoResolved = $namaToko
+            ?? data_get($toko ?? null, 'name')
+            ?? data_get($toko ?? null, 'nama_toko')
+            ?? optional(auth()->user())->name
+            ?? 'Toko Anda';
+
         $menu = [
             ['label' => 'Dashboard Toko',        'route' => 'mitra.dashboard',      'match' => 'mitra.dashboard',   'ikon' => 'home'],
             ['label' => 'Produk & Stok Surplus', 'route' => 'mitra.produk.index',   'match' => 'mitra.produk.*',    'ikon' => 'grid'],
@@ -36,7 +41,11 @@
             ['label' => 'Profil & Jam Toko',     'route' => 'mitra.profil.index',   'match' => 'mitra.profil.*',    'ikon' => 'store'],
         ];
         $buka = $tokoBuka ?? true;
-        $inisialToko = Str::upper(Str::substr($namaToko ?? 'TK', 0, 2));
+
+        $kataToko = preg_split('/\s+/', trim($namaTokoResolved), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $inisialToko = Str::upper(
+            Str::substr($kataToko[0] ?? 'T', 0, 1) . Str::substr($kataToko[1] ?? ($kataToko[0] ?? 'K'), 0, 1)
+        );
     @endphp
 
     {{-- Overlay gelap (mobile saat sidebar terbuka) --}}
@@ -71,7 +80,7 @@
             <div class="flex items-center gap-2.5 rounded-2xl bg-[#F8EFE2] p-3">
                 @if (!empty($fotoToko))
                     <img src="{{ $fotoToko }}"
-                         alt="{{ $namaToko ?? 'Logo Toko' }}"
+                         alt="{{ $namaTokoResolved }}"
                          class="h-10 w-10 shrink-0 rounded-xl object-cover shadow-2xs">
                 @else
                     <span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-orange-600/15 text-xs font-bold text-orange-800">
@@ -80,7 +89,7 @@
                 @endif
 
                 <div class="min-w-0 flex-1">
-                    <p class="truncate text-sm font-bold text-stone-900">{{ $namaToko ?? 'Toko Anda' }}</p>
+                    <p class="truncate text-sm font-bold text-stone-900">{{ $namaTokoResolved }}</p>
                     <span class="mt-0.5 inline-flex items-center gap-1.5 text-[11px] font-bold {{ $buka ? 'text-emerald-700' : 'text-red-700' }}">
                         <span class="h-1.5 w-1.5 rounded-full {{ $buka ? 'bg-emerald-500' : 'bg-red-500' }}"></span>
                         {{ $buka ? 'Toko Buka' : 'Toko Tutup' }}
@@ -166,14 +175,14 @@
 
             <div class="flex items-center gap-3 border-l border-stone-200 pl-3 sm:pl-4">
                 <div class="hidden text-right leading-tight lg:block">
-                    <p class="text-sm font-bold text-stone-900">{{ $namaToko ?? 'Toko Anda' }}</p>
+                    <p class="text-sm font-bold text-stone-900">{{ $namaTokoResolved }}</p>
                     <p class="text-xs {{ $buka ? 'text-emerald-600' : 'text-red-500' }}">{{ $buka ? 'Sedang buka' : 'Sedang tutup' }}</p>
                 </div>
 
                 <a href="{{ route('mitra.profil.index') }}" title="Pengaturan Profil Toko" class="shrink-0">
                     @if (!empty($fotoToko))
                         <img src="{{ $fotoToko }}"
-                             alt="{{ $namaToko ?? 'Foto Toko' }}"
+                             alt="{{ $namaTokoResolved }}"
                              class="h-9 w-9 rounded-full object-cover ring-2 ring-orange-100">
                     @else
                         <span class="grid h-9 w-9 place-items-center rounded-full bg-orange-100 text-sm font-bold text-orange-700" aria-hidden="true">

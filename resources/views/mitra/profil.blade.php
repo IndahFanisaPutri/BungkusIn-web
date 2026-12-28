@@ -9,7 +9,11 @@
         $v = fn (string $k) => old($k, $profil->{$k} ?? '');
         $lat = $v('latitude');
         $lng = $v('longitude');
-        $inisial = Str::upper(Str::substr($profil->nama_toko ?? 'TK', 0, 2));
+        $namaProfil = $profil->nama_toko ?? 'Toko Anda';
+        $kataProfil = preg_split('/\s+/', trim($namaProfil), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $inisial = Str::upper(
+            Str::substr($kataProfil[0] ?? 'T', 0, 1) . Str::substr($kataProfil[1] ?? ($kataProfil[0] ?? 'K'), 0, 1)
+        );
     @endphp
 
     <form method="POST" action="{{ route('mitra.aksi') }}" enctype="multipart/form-data">
