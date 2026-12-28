@@ -901,7 +901,14 @@ class DashboardController
         if ($request->has('stok') || $request->has('stock')) {
             $newStock = max(0, (int) $request->input('stok', $request->input('stock')));
         } else {
-            $delta = (int) $request->input('delta', 0);
+            $arah = strtolower((string) $request->input('arah', ''));
+            if ($arah === 'tambah' || $arah === 'plus' || $arah === 'inc') {
+                $delta = 1;
+            } elseif ($arah === 'kurang' || $arah === 'minus' || $arah === 'dec') {
+                $delta = -1;
+            } else {
+                $delta = (int) $request->input('delta', 0);
+            }
             $newStock = max(0, $current + $delta);
         }
 
