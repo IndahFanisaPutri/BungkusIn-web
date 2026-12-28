@@ -433,7 +433,7 @@ class DashboardController
             $namaProduk = (string) ($p->nama ?? $p->name ?? 'Paket Surplus');
 
             $rawNormal = $p->harga_normal ?? $p->original_price ?? $p->price_original ?? $p->harga_asli ?? null;
-            $rawDiskon = $p->harga_diskon ?? $p->discount_price ?? $p->discounted_price ?? $p->harga_jual ?? null;
+            $rawDiskon = $p->surplus_price ?? $p->harga_diskon ?? $p->discount_price ?? $p->discounted_price ?? $p->harga_jual ?? null;
             $rawPrice = $p->harga ?? $p->price ?? null;
             $rawPersen = $p->persen_diskon ?? $p->discount_percent ?? $p->diskon_persen ?? $p->diskon ?? null;
 
@@ -665,6 +665,7 @@ class DashboardController
             'harga' => $hargaDiskon,
             'original_price' => $hargaNormal,
             'harga_normal' => $hargaNormal,
+            'surplus_price' => $hargaDiskon,
             'discount_price' => $hargaDiskon,
             'harga_diskon' => $hargaDiskon,
             'discount_percentage' => $persen,
@@ -886,12 +887,7 @@ class DashboardController
         $user = $request->user();
 
         $fotoRaw = $toko->photo ?? $toko->foto ?? $toko->image ?? $toko->avatar ?? null;
-        $fotoUrl = null;
-        if (! empty($fotoRaw)) {
-            $fotoUrl = str_starts_with((string) $fotoRaw, 'http')
-                ? (string) $fotoRaw
-                : asset('storage/' . ltrim((string) $fotoRaw, '/'));
-        }
+        $fotoUrl = $this->resolveFotoProduk($fotoRaw);
 
         $verifikasiRaw = strtolower((string) ($toko->verification_status ?? $toko->status_verifikasi ?? ($toko->is_verified ?? false ? 'approved' : 'pending')));
         $verifikasi = in_array($verifikasiRaw, ['approved', 'verified', 'aktif', 'active', '1'], true)
