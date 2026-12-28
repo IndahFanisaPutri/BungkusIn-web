@@ -703,6 +703,112 @@ class DashboardController
 
     public function produkUpdate(Request $request, $product)
     {
+        if (! Schema::hasTable('products')) {
+            return back()->with('error', 'Tabel produk belum tersedia.');
+        }
+
+        $toko = $this->resolveToko($request);
+        $query = DB::table('products')->where('id', $product);
+        if ($toko && Schema::hasColumn('products', 'store_id')) {
+            $query->where('store_id', $toko->id);
+        }
+
+        $existing = $query->first();
+        if (! $existing) {
+            return back()->with('error', 'Produk tidak ditemukan.');
+        }
+
+        $validated = $request->validate([
+            'nama' => ['nullable', 'string', 'max:80'],
+            'name' => ['nullable', 'string', 'max:80'],
+            'kategori' => ['nullable', 'string', 'max:80'],
+            'category' => ['nullable', 'string', 'max:80'],
+            'stok' => ['nullable', 'integer', 'min:0', 'max:500'],
+            'stock' => ['nullable', 'integer', 'min:0', 'max:500'],
+            'harga_normal' => ['nullable', 'numeric', 'min:0'],
+            'original_price' => ['nullable', 'numeric', 'min:0'],
+            'persen_diskon' => ['nullable', 'integer', 'min:0', 'max:100'],
+            'discount_percentage' => ['nullable', 'integer', 'min:0', 'max:100'],
+            'batas_ambil' => ['nullable', 'string', 'max:40'],
+            'pickup_deadline' => ['nullable', 'string', 'max:40'],
+            'tayang' => ['nullable'],
+            'is_published' => ['nullable'],
+            'foto' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
+        ]);
+
+        $nama = trim((string) ($validated['nama'] ?? $validated['name'] ?? ($existing->name ?? $existing->nama ?? '')));
+        $kategori = $validated['kategori'] ?? $validated['category'] ?? null;
+        $stok = $validated['stok'] ?? $validated['stock'] ?? null;
+
+        $hargaNormalRaw = $validated['harga_normal'] ?? $validated['original_price'] ?? null;
+        $hargaNormal = $hargaNormalRaw !== null
+            ? (int) $hargaNormalRaw
+            : (int) ($existing->original_price ?? $existing->harga_normal ?? $existing->price ?? 0);
+
+        $persenRaw = $validated['persen_diskon'] ?? $validated['discount_percentage'] ?? null;
+        $persen = $persenRaw !== null
+            ? (int) $persenRaw
+            : (int) ($existing->discount_percentage ?? $existing->persen_diskon ?? 0);
+
+        $hargaDiskon = (int) max(0, round(($hargaNormal * (100 - $persen) / 100) / 100) * 100);
+
+        $batasRaw = $validated['batas_ambil'] ?? $validated['pickup_deadline'] ?? null;
+        $batasCarbon = null;
+        if ($batasRaw !== null && trim((string) $batasRaw) !== '') {
+            $ref = ! empty($existing->pickup_deadline)
+                ? Carbon::parse($existing->pickup_deadline)
+                : now();
+            $batasCarbon = $this->parseBatasCarbon($batasRaw, $ref);
+        }
+
+        $oldFoto = $existing->photo ?? $existing->foto ?? $existing->image ?? null;
+        $fotoValue = $this->uploadFotoProduk($request, $oldFoto);
+
+        $tayangInput = $validated['tayang'] ?? $validated['is_published'] ?? null;
+        $tayangBool = $tayangInput !== null ? filter_var($tayangInput, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) : null;
+        if ($tayangInput !== null && $tayangBool === null) {
+            $tayangBool = (bool) $tayangInput;
+        }
+
+        $candidates = [
+            'name' => $nama !== '' ? $nama : null,
+            'nama' => $nama !== '' ? $nama : null,
+            'category' => $kategori,
+            'kategori' => $kategori,
+            'stock' => $stok !== null ? (int) $stok : null,
+            'stok' => $stok !== null ? (int) $stok : null,
+            'price' => $hargaNormalRaw !== null || $persenRaw !== null ? $hargaDiskon : null,
+            'harga' => $hargaNormalRaw !== null || $persenRaw !== null ? $hargaDiskon : null,
+            'original_price' => $hargaNormalRaw !== null ? $hargaNormal : null,
+            'harga_normal' => $hargaNormalRaw !== null ? $hargaNormal : null,
+            'surplus_price' => $hargaNormalRaw !== null || $persenRaw !== null ? $hargaDiskon : null,
+            'discount_price' => $hargaNormalRaw !== null || $persenRaw !== null ? $hargaDiskon : null,
+            'harga_diskon' => $hargaNormalRaw !== null || $persenRaw !== null ? $hargaDiskon : null,
+            'discount_percentage' => $persenRaw !== null ? $persen : null,
+            'discount_percent' => $persenRaw !== null ? $persen : null,
+            'persen_diskon' => $persenRaw !== null ? $persen : null,
+            'photo' => $request->hasFile('foto') ? $fotoValue : null,
+            'foto' => $request->hasFile('foto') ? $fotoValue : null,
+            'image' => $request->hasFile('foto') ? $fotoValue : null,
+            'pickup_deadline' => $batasCarbon ? $batasCarbon->format('Y-m-d H:i:s') : null,
+            'batas_ambil' => $batasCarbon ? $batasCarbon->format('Y-m-d H:i:s') : null,
+            'pickup_end' => $batasCarbon ? $batasCarbon->format('H:i:s') : null,
+            'is_published' => $tayangBool,
+            'tayang' => $tayangBool,
+            'updated_at' => now(),
+        ];
+
+        $updates = [];
+        foreach ($candidates as $col => $val) {
+            if ($val !== null && Schema::hasColumn('products', $col)) {
+                $updates[$col] = $val;
+            }
+        }
+
+        if (! empty($updates)) {
+            $query->update($updates);
+        }
+
         return back()->with('success', 'Produk berhasil diperbarui.');
     }
 
@@ -734,11 +840,88 @@ class DashboardController
 
     public function produkStok(Request $request, $product)
     {
+        if (! Schema::hasTable('products')) {
+            return back()->with('error', 'Tabel produk belum tersedia.');
+        }
+
+        $toko = $this->resolveToko($request);
+        $query = DB::table('products')->where('id', $product);
+        if ($toko && Schema::hasColumn('products', 'store_id')) {
+            $query->where('store_id', $toko->id);
+        }
+
+        $existing = $query->first();
+        if (! $existing) {
+            return back()->with('error', 'Produk tidak ditemukan.');
+        }
+
+        $current = (int) ($existing->stock ?? $existing->stok ?? 0);
+        if ($request->has('stok') || $request->has('stock')) {
+            $newStock = max(0, (int) $request->input('stok', $request->input('stock')));
+        } else {
+            $delta = (int) $request->input('delta', 0);
+            $newStock = max(0, $current + $delta);
+        }
+
+        $updates = [];
+        foreach (['stock', 'stok'] as $col) {
+            if (Schema::hasColumn('products', $col)) {
+                $updates[$col] = $newStock;
+            }
+        }
+        if (Schema::hasColumn('products', 'updated_at')) {
+            $updates['updated_at'] = now();
+        }
+
+        if (! empty($updates)) {
+            $query->update($updates);
+        }
+
         return back()->with('success', 'Stok produk berhasil diperbarui.');
     }
 
     public function produkTayang(Request $request, $product)
     {
+        if (! Schema::hasTable('products')) {
+            return back()->with('error', 'Tabel produk belum tersedia.');
+        }
+
+        $toko = $this->resolveToko($request);
+        $query = DB::table('products')->where('id', $product);
+        if ($toko && Schema::hasColumn('products', 'store_id')) {
+            $query->where('store_id', $toko->id);
+        }
+
+        $existing = $query->first();
+        if (! $existing) {
+            return back()->with('error', 'Produk tidak ditemukan.');
+        }
+
+        $currentRaw = $existing->is_published ?? $existing->tayang ?? $existing->is_active ?? true;
+        $current = filter_var($currentRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? (bool) $currentRaw;
+
+        if ($request->has('tayang') || $request->has('is_published')) {
+            $raw = $request->input('tayang', $request->input('is_published'));
+            $next = filter_var($raw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            $next = $next !== null ? $next : (bool) $raw;
+        } else {
+            $next = ! $current;
+        }
+
+        $updates = [];
+        foreach (['is_published', 'tayang'] as $col) {
+            if (Schema::hasColumn('products', $col)) {
+                $updates[$col] = $next;
+            }
+        }
+        if (Schema::hasColumn('products', 'updated_at')) {
+            $updates['updated_at'] = now();
+        }
+
+        if (! empty($updates)) {
+            $query->update($updates);
+        }
+
         return back()->with('success', 'Status tayang produk berhasil diperbarui.');
     }
 
