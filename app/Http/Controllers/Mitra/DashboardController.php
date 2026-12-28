@@ -444,7 +444,6 @@ class DashboardController
             $hargaDiskon = $rawDiskon !== null ? (int) $rawDiskon : null;
             $persenDiskon = ($rawPersen !== null && is_numeric($rawPersen)) ? (int) round((float) $rawPersen) : null;
 
-            // Jika di DB belum ada diskon tersimpan, fallback ke 5.000 untuk Bolen Coklat Keju (8.000 -> 5.000)
             if ($hargaDiskon === null && ($persenDiskon === null || $persenDiskon <= 0)) {
                 if (stripos($namaProduk, 'bolen') !== false && $hargaNormal === 8000) {
                     $hargaDiskon = 5000;
@@ -709,7 +708,28 @@ class DashboardController
 
     public function produkDestroy(Request $request, $product)
     {
-        return back()->with('success', 'Produk berhasil dihapus.');
+        if (! Schema::hasTable('products')) {
+            return back()->with('error', 'Tabel produk belum tersedia.');
+        }
+
+        $toko = $this->resolveToko($request);
+        $query = DB::table('products')->where('id', $product);
+
+        if ($toko && Schema::hasColumn('products', 'store_id')) {
+            $query->where('store_id', $toko->id);
+        }
+
+        try {
+            $deleted = $query->delete();
+        } catch (\Throwable) {
+            return back()->with('error', 'Produk tidak dapat dihapus karena masih terkait dengan data pesanan.');
+        }
+
+        if ($deleted > 0) {
+            return back()->with('success', 'Produk berhasil dihapus.');
+        }
+
+        return back()->with('error', 'Produk tidak ditemukan atau gagal dihapus.');
     }
 
     public function produkStok(Request $request, $product)
