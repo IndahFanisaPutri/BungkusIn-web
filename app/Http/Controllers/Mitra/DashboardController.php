@@ -332,18 +332,30 @@ class DashboardController
                     'jam_tutup' => ['close_time', 'jam_tutup'],
                     'pickup_mulai' => ['pickup_start', 'pickup_mulai'],
                     'pickup_akhir' => ['pickup_end', 'pickup_akhir'],
-                    'bank' => ['bank_name', 'bank'],
-                    'no_rek' => ['account_number', 'no_rek'],
-                    'atas_nama' => ['account_holder', 'atas_nama'],
+                    'bank' => ['bank_name', 'bank', 'bank_code'],
+                    'no_rek' => ['account_number', 'no_rek', 'nomor_rekening', 'bank_account', 'bank_account_number', 'rekening'],
+                    'atas_nama' => ['account_holder', 'atas_nama', 'bank_account_holder', 'account_name'],
                 ];
 
                 $updates = [];
+                $missingBankCols = [];
+
                 foreach ($map as $inputKey => $candidates) {
+                    $matched = false;
                     foreach ($candidates as $col) {
                         if (Schema::hasColumn('stores', $col)) {
-                            $updates[$col] = $validated[$inputKey];
+                            $value = $validated[$inputKey];
+                            if ($inputKey === 'no_rek') {
+                                $value = trim((string) $value);
+                            }
+                            $updates[$col] = $value;
+                            $matched = true;
                             break;
                         }
+                    }
+
+                    if (! $matched && in_array($inputKey, ['bank', 'no_rek', 'atas_nama'], true)) {
+                        $missingBankCols[] = $inputKey;
                     }
                 }
 
@@ -382,6 +394,13 @@ class DashboardController
 
                         return back()->with('error', 'Profil tersimpan, tetapi foto gagal disimpan karena ukuran kolom foto di database masih terbatas.');
                     }
+                }
+
+                if (! empty($missingBankCols)) {
+                    return back()->with(
+                        'error',
+                        'Profil tersimpan, tetapi kolom rekening (' . implode(', ', $missingBankCols) . ') belum ada di tabel stores.'
+                    );
                 }
             }
 
@@ -1140,9 +1159,9 @@ class DashboardController
             'jam_tutup' => (string) ($toko->close_time ?? $toko->jam_tutup ?? '21:00'),
             'pickup_mulai' => (string) ($toko->pickup_start ?? $toko->pickup_mulai ?? '19:00'),
             'pickup_akhir' => (string) ($toko->pickup_end ?? $toko->pickup_akhir ?? '21:00'),
-            'bank' => (string) ($toko->bank_name ?? $toko->bank ?? 'BNI'),
-            'no_rek' => (string) ($toko->account_number ?? $toko->no_rek ?? ''),
-            'atas_nama' => (string) ($toko->account_holder ?? $toko->atas_nama ?? ($user->name ?? '')),
+            'bank' => (string) ($toko->bank_name ?? $toko->bank ?? $toko->bank_code ?? 'BNI'),
+            'no_rek' => (string) ($toko->account_number ?? $toko->no_rek ?? $toko->nomor_rekening ?? $toko->bank_account ?? $toko->bank_account_number ?? $toko->rekening ?? ''),
+            'atas_nama' => (string) ($toko->account_holder ?? $toko->atas_nama ?? $toko->bank_account_holder ?? $toko->account_name ?? ($user->name ?? '')),
         ];
 
         $bank = ['BCA', 'BNI', 'BRI', 'Mandiri', 'BSI', 'CIMB Niaga', 'Permata', 'Bank Nagari'];
