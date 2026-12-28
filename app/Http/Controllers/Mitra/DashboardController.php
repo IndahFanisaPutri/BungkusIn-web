@@ -413,7 +413,10 @@ class DashboardController
             $fotoRaw = $p->foto ?? $p->photo ?? $p->image ?? $p->thumbnail ?? null;
             $foto = $this->resolveFotoProduk($fotoRaw);
 
-            $batasRaw = $p->batas_ambil ?? $p->pickup_end ?? ($toko->pickup_end ?? ($toko->pickup_akhir ?? '21:00'));
+            $batasRaw = $p->batas_ambil
+                ?? $p->pickup_deadline
+                ?? $p->pickup_end
+                ?? ($toko->pickup_end ?? ($toko->pickup_akhir ?? '21:00'));
             $batasAmbil = $this->parseBatasCarbon($batasRaw, $now);
 
             $efektifRaw = $p->batas_efektif ?? null;
@@ -650,6 +653,9 @@ class DashboardController
         $slugValue = Schema::hasColumn('products', 'slug')
             ? $this->generateUniqueProductSlug($validated['nama'])
             : null;
+        $batasAmbil = ! empty($validated['batas_ambil'])
+            ? Carbon::parse($validated['batas_ambil'])
+            : now()->setTime(21, 0, 0);
 
         $insert = [];
         $candidates = [
@@ -674,8 +680,9 @@ class DashboardController
             'photo' => $fotoValue,
             'foto' => $fotoValue,
             'image' => $fotoValue,
-            'batas_ambil' => $validated['batas_ambil'] ?? null,
-            'pickup_end' => $validated['batas_ambil'] ?? null,
+            'pickup_deadline' => $batasAmbil->format('Y-m-d H:i:s'),
+            'batas_ambil' => $batasAmbil->format('Y-m-d H:i:s'),
+            'pickup_end' => $batasAmbil->format('H:i:s'),
             'is_published' => $request->boolean('tayang', true),
             'tayang' => $request->boolean('tayang', true),
             'created_at' => now(),
