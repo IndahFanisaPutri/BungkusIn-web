@@ -128,6 +128,10 @@ class Product extends Model
             return $fallback;
         }
 
+        if (str_starts_with($photo, 'data:image/')) {
+            return $photo;
+        }
+
         if (str_starts_with($photo, 'http://') || str_starts_with($photo, 'https://')) {
             return $photo;
         }
