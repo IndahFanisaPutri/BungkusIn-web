@@ -315,6 +315,7 @@ class DashboardController
                 'bank' => ['required', 'string', 'max:30'],
                 'no_rek' => ['required', 'string', 'max:25'],
                 'atas_nama' => ['required', 'string', 'max:80'],
+                'foto' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
             ]);
 
             $toko = $this->resolveToko($request);
@@ -345,10 +346,22 @@ class DashboardController
                     }
                 }
 
+                $fotoCols = array_values(array_filter(
+                    ['photo', 'foto', 'image', 'avatar'],
+                    fn ($col) => Schema::hasColumn('stores', $col)
+                ));
+
                 if ($request->boolean('hapus_foto')) {
-                    foreach (['photo', 'foto', 'image', 'avatar'] as $col) {
-                        if (Schema::hasColumn('stores', $col)) {
-                            $updates[$col] = null;
+                    foreach ($fotoCols as $col) {
+                        $updates[$col] = null;
+                    }
+                } elseif ($request->hasFile('foto')) {
+                    $fotoLama = $toko->photo ?? $toko->foto ?? $toko->image ?? $toko->avatar ?? null;
+                    $fotoBaru = $this->uploadFotoProduk($request, $fotoLama);
+
+                    if ($fotoBaru !== null) {
+                        foreach ($fotoCols as $col) {
+                            $updates[$col] = $fotoBaru;
                         }
                     }
                 }
