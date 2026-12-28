@@ -667,6 +667,7 @@ class DashboardController
             'harga_normal' => $hargaNormal,
             'discount_price' => $hargaDiskon,
             'harga_diskon' => $hargaDiskon,
+            'discount_percentage' => $persen,
             'discount_percent' => $persen,
             'persen_diskon' => $persen,
             'photo' => $fotoValue,
