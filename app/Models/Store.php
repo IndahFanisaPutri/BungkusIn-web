@@ -35,11 +35,23 @@ class Store extends Model
             return null;
         }
 
-        if (preg_match('#^https?://#i', $this->photo)) {
-            return $this->photo;
+        $foto = trim((string) $this->photo);
+
+        if (preg_match('#^data:image/[^;]+;base64,#i', $foto)) {
+            return preg_replace('/\s+/', '', $foto);
         }
 
-        return asset('storage/' . ltrim($this->photo, '/'));
+        if (preg_match('#^https?://#i', $foto)) {
+            return $foto;
+        }
+
+        $clean = ltrim(str_replace('\\', '/', $foto), '/');
+
+        if (str_starts_with($clean, 'storage/')) {
+            return asset($clean);
+        }
+
+        return asset('storage/' . $clean);
     }
 
     public function hasCoordinates(): bool
