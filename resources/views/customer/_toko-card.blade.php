@@ -12,18 +12,35 @@
     );
 
     $isFavToko = (bool) ($fav ?? data_get($t, 'is_favorit', data_get($t, 'favorit', false)));
+
+    $fotoTokoRaw = $t->foto ?? null;
+    $fotoTokoSrc = is_string($fotoTokoRaw) ? preg_replace('/\s+/', '', trim($fotoTokoRaw)) : null;
+    if (is_string($fotoTokoRaw) && !preg_match('#^data:image/[^;]+;base64,#i', $fotoTokoSrc ?? '')) {
+        $fotoTokoSrc = trim($fotoTokoRaw);
+    }
+    $adaFotoToko = is_string($fotoTokoSrc)
+        && $fotoTokoSrc !== ''
+        && (
+            preg_match('#^data:image/(png|jpe?g|webp|gif);base64,#i', $fotoTokoSrc)
+            || preg_match('#^(https?://|/)#i', $fotoTokoSrc)
+        );
+    $ikonToko = !empty($t->ikon) ? $t->ikon : '🏪';
 @endphp
 
 <article class="flex flex-col justify-between rounded-3xl border border-stone-200 bg-white p-5 shadow-sm transition hover:border-orange-200 hover:shadow-md">
     <div class="flex items-start justify-between gap-3">
         <div class="flex min-w-0 items-start gap-4">
-            <div style="width: 92px; height: 92px;" class="shrink-0 overflow-hidden rounded-full border border-stone-200 bg-[#FAF3E8] shadow-sm">
-                @if (!empty($t->foto))
-                    <img src="{{ $t->foto }}"
+            <div style="width: 92px; height: 92px;" class="relative shrink-0 overflow-hidden rounded-full border border-stone-200 bg-[#FAF3E8] shadow-sm">
+                @if ($adaFotoToko)
+                    <img src="{{ $fotoTokoSrc }}"
                          alt="{{ $t->nama }}"
-                         class="h-full w-full rounded-full object-cover">
+                         loading="lazy"
+                         decoding="async"
+                         class="h-full w-full rounded-full object-cover"
+                         onerror="this.classList.add('hidden'); const fb = this.nextElementSibling; if (fb) fb.classList.remove('hidden');">
+                    <span class="hidden grid h-full w-full place-items-center text-3xl" aria-hidden="true">{{ $ikonToko }}</span>
                 @else
-                    <span class="grid h-full w-full place-items-center text-3xl" aria-hidden="true">{{ $t->ikon }}</span>
+                    <span class="grid h-full w-full place-items-center text-3xl" aria-hidden="true">{{ $ikonToko }}</span>
                 @endif
             </div>
 

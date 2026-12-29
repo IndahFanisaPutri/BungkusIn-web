@@ -23,9 +23,9 @@ use Illuminate\Validation\Rule;
 use Throwable;
 
 /**
- * Halaman publik & customer BungkusIn.
+- Halaman publik & customer BungkusIn.
  *
- * SUMBER DATA: tabel `products`, `stores`, `orders`, dan `store_reviews` (Eloquent / Query Builder).
+- SUMBER DATA: tabel `products`, `stores`, `orders`, dan `store_reviews` (Eloquent / Query Builder).
  */
 class CustomerController extends Controller
 {
@@ -142,7 +142,8 @@ class CustomerController extends Controller
                     'id'         => $s->id,
                     'nama'       => $s->name,
                     'alamat'     => $s->address,
-                    'foto'       => $s->photo_url,
+                    'foto'       => $this->ekstrakFotoToko($s),
+                    'ikon'       => '🏪',
                     'paket'      => (int) ($jumlahPaketAktifPerToko[$s->id] ?? 0),
                     'jarak_km'   => $jarak,
                     'jarak_teks' => $jarak !== null ? number_format($jarak, 1, ',', '.').' km' : null,
@@ -275,7 +276,7 @@ class CustomerController extends Controller
             'jam_buka_teks'   => $jamBukaTeks,
             'deskripsi'       => $deskripsiBersih !== '' ? $deskripsiBersih : null,
             'keterangan'      => $keterangan,
-            'foto'            => $store->photo_url,
+            'foto'            => $this->ekstrakFotoToko($store),
             'buka'            => $tokoBukaEfektif,
             'rating'          => $ratingInfo->rata,
             'jml_ulasan'      => $ratingInfo->jumlah,
@@ -566,7 +567,7 @@ class CustomerController extends Controller
         return view('customer.katalog', [
             'produk'      => $produk,
             'kategori'    => $this->kategoriDenganJumlah(),
-            'toko'        => $toko ? (object) ['id' => $toko->id, 'nama' => $toko->name, 'foto' => $toko->photo_url, 'alamat' => $toko->address] : null,
+            'toko'        => $toko ? (object) ['id' => $toko->id, 'nama' => $toko->name, 'foto' => $this->ekstrakFotoToko($toko), 'alamat' => $toko->address] : null,
             'filter'      => [
                 'q'        => $q,
                 'kategori' => $kategori,
@@ -874,7 +875,7 @@ class CustomerController extends Controller
                 'id'         => $s->id,
                 'nama'       => $s->name,
                 'alamat'     => $s->address,
-                'foto'       => $s->photo_url,
+                'foto'       => $this->ekstrakFotoToko($s),
                 'buka'       => $bukaEfektif,
                 'ikon'       => '🏪',
                 'paket'      => (int) ($paket[$s->id] ?? 0),
@@ -1969,6 +1970,31 @@ class CustomerController extends Controller
         })->all();
     }
 
+    private function ekstrakFotoToko(Store $store): ?string
+    {
+        $kandidat = [
+            $store->photo_url ?? null,
+            $store->photo ?? null,
+            $store->foto ?? null,
+            $store->logo ?? null,
+            $store->avatar ?? null,
+        ];
+
+        foreach ($kandidat as $nilai) {
+            if (is_array($nilai)) {
+                $nilai = $nilai[0] ?? null;
+            }
+            if (is_string($nilai) && trim($nilai) !== '') {
+                $normalized = $this->normalisasiUrlFoto($nilai);
+                if ($normalized !== null) {
+                    return $normalized;
+                }
+            }
+        }
+
+        return null;
+    }
+
     private function ekstrakFotoProduk(Product $p): ?string
     {
         $kandidat = [
@@ -2012,20 +2038,24 @@ class CustomerController extends Controller
             return null;
         }
 
-        if (preg_match('/^(https?:\/\/|data:image\/|\/)/i', $clean)) {
+        if (preg_match('/^data:image\/[^;]+;base64,/i', $clean)) {
+            return preg_replace('/\s+/', '', $clean);
+        }
+
+        if (preg_match('/^(https?:\/\/|\/)/i', $clean)) {
             return $clean;
         }
 
-        $stripped = ltrim($clean, '/');
+        $stripped = ltrim(str_replace('\\', '/', $clean), '/');
         if (Str::startsWith($stripped, 'storage/')) {
-            return asset($stripped);
+            return '/'.$stripped;
         }
 
         if (Storage::disk('public')->exists($stripped)) {
-            return asset('storage/'.$stripped);
+            return '/storage/'.$stripped;
         }
 
-        return asset($stripped);
+        return '/'.$stripped;
     }
 
     private function ekstrakLokasi(Request $request): array
@@ -2468,6 +2498,7 @@ class CustomerController extends Controller
         $stokAsli = max(0, (int) ($p->stock ?? $p->stok ?? 0));
         $ratingProduk = $this->hitungRatingProduk($p);
         $bukaEfektif = (bool) (($toko?->is_open ?? false) && ($toko?->verification_status === 'approved') && ($toko ? $this->tokoMasihBukaUntukOrder($toko, $now) : false));
+        $fotoToko = $toko ? $this->ekstrakFotoToko($toko) : null;
 
         return (object) [
             'id'            => $p->id,
@@ -2479,7 +2510,7 @@ class CustomerController extends Controller
                 'id'     => $toko?->id ?? $p->store_id,
                 'nama'   => $toko?->name ?? 'Mitra Toko',
                 'alamat' => $toko?->address ?? '',
-                'foto'   => $toko?->photo_url,
+                'foto'   => $fotoToko,
                 'buka'   => $bukaEfektif,
                 'ikon'   => '🏪',
             ],
