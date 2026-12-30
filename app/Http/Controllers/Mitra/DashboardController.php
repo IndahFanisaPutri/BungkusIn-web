@@ -12,6 +12,23 @@ use Illuminate\Support\Str;
 
 class DashboardController
 {
+    private function normalizeTicketCode(?string $raw): string
+    {
+        $clean = strtoupper(trim((string) $raw));
+        if ($clean === '') {
+            return '';
+        }
+
+        if (preg_match('/(BKS[\s_-]*[A-Z0-9]+(?:[\s_-]+[A-Z0-9]+)*)/i', $clean, $m)) {
+            $clean = $m[1];
+        }
+
+        $clean = preg_replace('/[\s_]+/', '-', $clean);
+        $clean = preg_replace('/-+/', '-', $clean);
+
+        return trim((string) $clean, '-');
+    }
+
     private function resolveBayarStatus(object $row): string
     {
         $raw = strtolower((string) (
@@ -328,15 +345,15 @@ class DashboardController
 
         if ($aksi === 'validasi-tiket') {
             $validated = $request->validate([
-                'kode' => ['required', 'string', 'max:60'],
+                'kode' => ['required', 'string', 'max:120'],
             ]);
 
-            $kode = strtoupper(trim($validated['kode']));
+            $kode = $this->normalizeTicketCode($validated['kode']);
             $toko = $this->resolveToko($request);
             $ditemukan = false;
             $kodeTerdeteksi = $kode;
 
-            if (Schema::hasTable('orders')) {
+            if ($kode !== '' && Schema::hasTable('orders')) {
                 $query = DB::table('orders')->orderByDesc('id');
                 if ($toko && Schema::hasColumn('orders', 'store_id')) {
                     $query->where(function ($q) use ($toko) {
@@ -347,21 +364,22 @@ class DashboardController
                     });
                 }
 
-                $candidates = $query->limit(250)->get();
+                $candidates = $query->limit(300)->get();
                 $matchedOrder = null;
                 $matchedIndex = null;
 
                 foreach ($candidates as $row) {
-                    $rowKode = strtoupper(trim((string) ($row->kode ?? $row->order_code ?? $row->order_id ?? '')));
+                    $rowKode = $this->normalizeTicketCode((string) ($row->kode ?? $row->order_code ?? $row->order_id ?? ''));
                     if ($rowKode !== '' && $rowKode === $kode) {
                         $matchedOrder = $row;
+                        $kodeTerdeteksi = $rowKode;
                         break;
                     }
 
                     $payload = $this->decodeTicketsPayload($row->tickets_payload ?? null);
                     foreach ($payload as $idx => $pt) {
                         $arr = is_array($pt) ? $pt : (array) $pt;
-                        $ptKode = strtoupper(trim((string) ($arr['kode'] ?? '')));
+                        $ptKode = $this->normalizeTicketCode((string) ($arr['kode'] ?? ''));
                         if ($ptKode !== '' && $ptKode === $kode) {
                             $matchedOrder = $row;
                             $matchedIndex = $idx;
@@ -387,7 +405,7 @@ class DashboardController
                         $allDone = true;
                         foreach ($payload as $idx => &$pt) {
                             $arr = is_array($pt) ? $pt : (array) $pt;
-                            $ptKode = strtoupper(trim((string) ($arr['kode'] ?? '')));
+                            $ptKode = $this->normalizeTicketCode((string) ($arr['kode'] ?? ''));
                             if ($matchedIndex !== null ? ($idx === $matchedIndex) : ($ptKode === $kode)) {
                                 $arr['status'] = 'selesai';
                             }
@@ -1507,7 +1525,7 @@ class DashboardController
 
             return (object) [
                 'kode' => $summary['kode'],
-                'pembeli' => (string) ($r->pembeli ?? $row->customer_name ?? $r->customer_name ?? 'Pembeli'),
+                'pembeli' => (string) ($r->pembeli ?? $r->customer_name ?? 'Pembeli'),
                 'item' => $summary['item'],
                 'batas_ambil' => $batas,
                 'metode' => (string) ($r->metode ?? $r->payment_method ?? 'QRIS'),

@@ -37,9 +37,9 @@
                     @csrf
                     <input type="hidden" name="aksi" value="validasi-tiket">
                     <label for="kode-pesanan" class="sr-only">Kode tiket</label>
-                    <input id="kode-pesanan" name="kode" type="text" required maxlength="20" autocomplete="off" inputmode="text"
-                           placeholder="Contoh: BKS-8841"
-                           value="{{ old('aksi') === 'validasi-tiket' ? old('kode') : '' }}" class="{{ $inputTiket }} sm:w-52">
+                    <input id="kode-pesanan" name="kode" type="text" required maxlength="60" autocomplete="off" inputmode="text"
+                           placeholder="Contoh: BKS-261230-3-A9F2K1"
+                           value="{{ old('aksi') === 'validasi-tiket' ? old('kode') : '' }}" class="{{ $inputTiket }} sm:w-56">
                     <button type="submit" id="btn-submit-pesanan"
                             class="min-h-12 shrink-0 rounded-2xl bg-orange-600 px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700">
                         Validasi
@@ -47,6 +47,8 @@
                 </form>
             </div>
         </div>
+
+        <p id="kode-deteksi-info" class="mt-3 hidden rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800"></p>
 
         <div id="scanner-wrapper-pesanan" class="mx-auto mt-5 hidden w-full max-w-xl overflow-hidden rounded-2xl border border-orange-200 bg-stone-900 p-2 shadow-sm">
             <div id="qr-reader-pesanan" class="w-full overflow-hidden rounded-xl"></div>
@@ -130,7 +132,7 @@
             </thead>
             <tbody>
                 @forelse ($daftar as $o)
-                    <tr class="border-t border-stone-100 align-middle">
+                    <tr class="border-t border-stone-100 align-middle" data-kode="{{ strtoupper($o->kode) }}">
                         <td class="px-5 py-3.5">
                             <span class="rounded-xl border border-dashed border-stone-300 bg-[#FAF8F5] px-2.5 py-1 font-mono text-xs font-bold tracking-wider text-stone-800">{{ $o->kode }}</span>
                             <p class="mt-1 text-xs text-stone-500">{{ $o->dibuat->diffForHumans() }}</p>
@@ -199,6 +201,7 @@
             const labelToggle = document.getElementById('label-toggle-scanner-pesanan');
             const wrapper     = document.getElementById('scanner-wrapper-pesanan');
             const errorBox    = document.getElementById('scanner-error-pesanan');
+            const deteksiBox  = document.getElementById('kode-deteksi-info');
             const inputKode   = document.getElementById('kode-pesanan');
             const formTiket   = document.getElementById('form-validasi-pesanan');
             const btnSubmit   = document.getElementById('btn-submit-pesanan');
@@ -208,9 +211,46 @@
             let isSubmitted = false;
 
             function ekstrakKodeTiket(rawText) {
-                const bersih = (rawText || '').trim().toUpperCase();
-                const match  = bersih.match(/BKS-[A-Z0-9]+/);
-                return match ? match[0] : bersih;
+                let bersih = (rawText || '').trim().toUpperCase();
+                if (!bersih) return '';
+
+                try {
+                    const parsed = JSON.parse(bersih);
+                    if (parsed && typeof parsed.kode === 'string') {
+                        bersih = parsed.kode.trim().toUpperCase();
+                    }
+                } catch (e) {}
+
+                const match = bersih.match(/BKS[\s_-]*[A-Z0-9]+(?:[\s_-]+[A-Z0-9]+)*/);
+                const kandidat = match ? match[0] : bersih;
+                return kandidat.replace(/[\s_]+/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '');
+            }
+
+            function sorotBarisKode(kode) {
+                document.querySelectorAll('tr[data-kode]').forEach((tr) => {
+                    tr.classList.remove('bg-emerald-50', 'ring-2', 'ring-emerald-400');
+                });
+                if (!kode) return null;
+                const target = document.querySelector(`tr[data-kode="${CSS.escape(kode)}"]`);
+                if (target) {
+                    target.classList.add('bg-emerald-50', 'ring-2', 'ring-emerald-400');
+                    target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }
+                return target;
+            }
+
+            function perbaruiDeteksiKode() {
+                const kode = ekstrakKodeTiket(inputKode.value);
+                if (!kode) {
+                    deteksiBox.classList.add('hidden');
+                    sorotBarisKode('');
+                    return;
+                }
+                const cocok = sorotBarisKode(kode);
+                deteksiBox.textContent = cocok
+                    ? `Kode ${kode} terdeteksi pada daftar pesanan menunggu diambil. Siap divalidasi.`
+                    : `Kode ${kode} terdeteksi. Klik Validasi untuk memeriksa & menandai pesanan sudah diambil.`;
+                deteksiBox.classList.remove('hidden');
             }
 
             function prosesHasilScan(decodedText) {
@@ -220,6 +260,7 @@
 
                 isSubmitted = true;
                 inputKode.value = kode;
+                perbaruiDeteksiKode();
                 btnSubmit.disabled = true;
                 btnSubmit.textContent = 'Memvalidasi...';
 
@@ -281,9 +322,19 @@
                 }
             });
 
+            inputKode.addEventListener('input', perbaruiDeteksiKode);
             inputKode.addEventListener('change', function () {
                 inputKode.value = ekstrakKodeTiket(inputKode.value);
+                perbaruiDeteksiKode();
             });
+
+            formTiket.addEventListener('submit', function () {
+                inputKode.value = ekstrakKodeTiket(inputKode.value);
+            });
+
+            if (inputKode.value.trim() !== '') {
+                perbaruiDeteksiKode();
+            }
         });
     </script>
 @endsection
