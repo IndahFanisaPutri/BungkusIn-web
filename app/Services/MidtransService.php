@@ -8,22 +8,40 @@ use RuntimeException;
 
 class MidtransService
 {
-    public function buatSnapToken(Order $order, array $itemDetails = [], ?string $metodeDipilih = null): string
-    {
+    private const PAYMENT_MAP = [
+        'qris'       => ['qris'],
+        'gopay'      => ['gopay'],
+        'dana'       => ['dana', 'shopeepay'],
+        'va-bca'     => ['bca_va'],
+        'va-bri'     => ['bri_va'],
+        'va-mandiri' => ['echannel'],
+    ];
+
+    public function buatSnapToken(
+        Order $order,
+        array $itemDetails = [],
+        ?string $metodeDipilih = null,
+        ?string $overrideOrderId = null,
+        bool $allowAllPayments = false
+    ): string {
         $serverKey = trim((string) config('midtrans.server_key'));
         if ($serverKey === '') {
             throw new RuntimeException('MIDTRANS_SERVER_KEY belum diisi pada file .env.');
         }
 
+        $isProduction = filter_var(config('midtrans.is_production', false), FILTER_VALIDATE_BOOLEAN);
         $snapUrl = (string) (config('midtrans.snap_url')
-            ?: (config('midtrans.is_production')
+            ?: ($isProduction
                 ? 'https://app.midtrans.com/snap/v1/transactions'
                 : 'https://app.sandbox.midtrans.com/snap/v1/transactions'));
 
+        $grossAmount = max(1, (int) round((float) $order->total_amount));
+        $orderId = trim((string) ($overrideOrderId ?: $order->order_id));
+
         $payload = [
             'transaction_details' => [
-                'order_id'     => $order->order_id,
-                'gross_amount' => (int) $order->total_amount,
+                'order_id'     => $orderId,
+                'gross_amount' => $grossAmount,
             ],
             'customer_details' => [
                 'first_name' => $order->customer_name ?: 'Pelanggan',
@@ -33,20 +51,20 @@ class MidtransService
         ];
 
         if (! empty($itemDetails)) {
-            $payload['item_details'] = $itemDetails;
+            $totalItems = 0;
+            foreach ($itemDetails as $item) {
+                $totalItems += ((int) ($item['price'] ?? 0)) * ((int) ($item['quantity'] ?? 1));
+            }
+
+            if ($totalItems === $grossAmount) {
+                $payload['item_details'] = $itemDetails;
+            }
         }
 
-        $mapMetode = [
-            'qris'       => ['other_qris', 'gopay'],
-            'gopay'      => ['gopay'],
-            'dana'       => ['dana'],
-            'va-bca'     => ['bca_va'],
-            'va-bri'     => ['bri_va'],
-            'va-mandiri' => ['echannel'],
-        ];
+        $metodeKey = $metodeDipilih ? strtolower(trim($metodeDipilih)) : null;
 
-        if ($metodeDipilih && isset($mapMetode[$metodeDipilih])) {
-            $payload['enabled_payments'] = $mapMetode[$metodeDipilih];
+        if (! $allowAllPayments && $metodeKey && isset(self::PAYMENT_MAP[$metodeKey])) {
+            $payload['enabled_payments'] = self::PAYMENT_MAP[$metodeKey];
         }
 
         $response = Http::withBasicAuth($serverKey, '')
@@ -56,6 +74,23 @@ class MidtransService
 
         if ($response->failed() || empty($response->json('token'))) {
             $pesan = $response->json('error_messages.0') ?? $response->body();
+
+            // Jika channel spesifik ditolak oleh konfigurasi merchant Midtrans, coba ulang tanpa membatasi enabled_payments
+            if (! $allowAllPayments && isset($payload['enabled_payments'])) {
+                unset($payload['enabled_payments']);
+
+                $retry = Http::withBasicAuth($serverKey, '')
+                    ->acceptJson()
+                    ->timeout(20)
+                    ->post($snapUrl, $payload);
+
+                if ($retry->successful() && ! empty($retry->json('token'))) {
+                    return (string) $retry->json('token');
+                }
+
+                $pesan = $retry->json('error_messages.0') ?? $retry->body() ?: $pesan;
+            }
+
             throw new RuntimeException('Gagal membuat transaksi Midtrans Snap: '.$pesan);
         }
 
@@ -65,19 +100,22 @@ class MidtransService
     public function cekStatusTransaksi(string $orderId): array
     {
         $serverKey = trim((string) config('midtrans.server_key'));
-        if ($serverKey === '') {
+        $cleanOrderId = trim($orderId);
+
+        if ($serverKey === '' || $cleanOrderId === '') {
             return [];
         }
 
+        $isProduction = filter_var(config('midtrans.is_production', false), FILTER_VALIDATE_BOOLEAN);
         $apiBaseUrl = (string) (config('midtrans.api_base_url')
-            ?: (config('midtrans.is_production')
+            ?: ($isProduction
                 ? 'https://api.midtrans.com/v2'
                 : 'https://api.sandbox.midtrans.com/v2'));
 
         $response = Http::withBasicAuth($serverKey, '')
             ->acceptJson()
             ->timeout(15)
-            ->get($apiBaseUrl.'/'.$orderId.'/status');
+            ->get(rtrim($apiBaseUrl, '/').'/'.$cleanOrderId.'/status');
 
         if ($response->failed()) {
             return [];
