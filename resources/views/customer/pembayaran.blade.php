@@ -1,4 +1,4 @@
-@extends('layouts.app') {{-- atau ganti ke nama layout customer jika berbeda --}}
+@extends('layouts.app')
 @section('title', 'Pembayaran Pesanan')
 
 @section('content')
@@ -65,6 +65,15 @@
                         </div>
                     </div>
 
+                    @if (! $sudahLunas && ! $snapIsProduction)
+                        <div class="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs leading-relaxed text-amber-900">
+                            <p class="font-bold">Catatan Mode Sandbox (TEST)</p>
+                            <p class="mt-0.5">
+                                Jika di dalam popup Snap muncul <strong>Failed to Load QR</strong> dan tombol Reload tetap gagal, itu berasal dari layanan QR Sandbox Midtrans (bukan rute Laravel). Coba tutup popup, buka ulang via <strong>Bayar Sekarang (Midtrans)</strong>, atau gunakan <strong>Cek / Sinkronkan Status</strong> setelah pembayaran/pengujian selesai.
+                            </p>
+                        </div>
+                    @endif
+
                     <div class="mt-4 space-y-4">
                         @forelse ($tickets as $tiket)
                             <div class="rounded-2xl border border-stone-200/80 bg-[#FAF8F5] p-4">
@@ -128,7 +137,7 @@
                             </button>
                         @elseif (! $sudahLunas && empty($order->snap_token))
                             <div class="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-                                Snap token belum terbit saat checkout. Silakan cek status atau hubungi admin/mitra bila pembayaran sudah dilakukan.
+                                Snap token belum terbit saat checkout. Silakan cek status atau buat pesanan baru.
                             </div>
                         @endif
 
@@ -141,6 +150,13 @@
                                 {{ $sudahLunas ? 'Sinkronkan & Buka Tiket' : 'Cek / Sinkronkan Status' }}
                             </button>
                         </form>
+
+                        @if (! $sudahLunas)
+                            <a href="{{ route('keranjang.index') }}"
+                               class="block w-full rounded-2xl border border-stone-200 bg-[#FAF8F5] px-4 py-2.5 text-center text-xs font-semibold text-stone-600 transition hover:border-orange-300 hover:text-orange-600">
+                                Kembali ke Keranjang
+                            </a>
+                        @endif
                     </div>
                 </section>
             </aside>
@@ -157,6 +173,7 @@
                     const statusInput = document.getElementById('sinkron-status-midtrans');
                     const txInput = document.getElementById('sinkron-transaction-id');
                     const snapToken = @json($order->snap_token);
+                    let sudahAutoBuka = false;
 
                     function kirimSinkron(result) {
                         if (result && result.transaction_status) {
@@ -173,7 +190,9 @@
                         window.snap.pay(snapToken, {
                             onSuccess: function (result) { kirimSinkron(result); },
                             onPending: function (result) { kirimSinkron(result); },
-                            onError: function (result) { kirimSinkron(result); },
+                            onError: function () {
+                                // Biarkan user tetap di halaman untuk sinkron/kembali tanpa submit loop
+                            },
                             onClose: function () {}
                         });
                     }
@@ -181,7 +200,13 @@
                     if (btn) {
                         btn.addEventListener('click', bukaSnap);
                     }
-                    setTimeout(bukaSnap, 250);
+
+                    setTimeout(function () {
+                        if (!sudahAutoBuka) {
+                            sudahAutoBuka = true;
+                            bukaSnap();
+                        }
+                    }, 300);
                 });
             </script>
         @endpush
