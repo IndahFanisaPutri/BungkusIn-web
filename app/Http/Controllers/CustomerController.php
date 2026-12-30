@@ -1038,6 +1038,54 @@ class CustomerController extends Controller
         return back()->with('success', 'Voucher dilepas dari keranjang.');
     }
 
+    private function generateUniqueOrderId(Carbon $waktuCheckout): string
+    {
+        $prefix = 'MT-'.$waktuCheckout->format('ymd').'-';
+
+        for ($i = 0; $i < 25; $i++) {
+            $candidate = $prefix.Str::upper(Str::random(6));
+            $exists = Order::query()
+                ->where('order_id', $candidate)
+                ->when(Schema::hasColumn('orders', 'order_code'), fn ($q) => $q->orWhere('order_code', $candidate))
+                ->exists();
+
+            if (! $exists) {
+                return $candidate;
+            }
+        }
+
+        return $prefix.Str::upper(Str::random(8)).'-'.random_int(10, 99);
+    }
+
+    private function generateUniqueTicketCode(Carbon $waktuCheckout, int $tokoId, array &$usedInTransaction): string
+    {
+        $datePart = $waktuCheckout->format('ymd');
+        $storePart = max(0, $tokoId);
+
+        for ($i = 0; $i < 30; $i++) {
+            $code = 'BKS-'.$datePart.'-'.$storePart.'-'.Str::upper(Str::random(6));
+            if (isset($usedInTransaction[$code])) {
+                continue;
+            }
+
+            $exists = Order::query()
+                ->where('tickets_payload', 'like', '%"kode":"'.$code.'"%')
+                ->orWhere('tickets_payload', 'like', '%'.$code.'%')
+                ->exists();
+
+            if (! $exists) {
+                $usedInTransaction[$code] = true;
+
+                return $code;
+            }
+        }
+
+        $fallback = 'BKS-'.$datePart.'-'.$storePart.'-'.Str::upper(Str::random(8)).random_int(10, 99);
+        $usedInTransaction[$fallback] = true;
+
+        return $fallback;
+    }
+
     public function checkout(Request $request, MidtransService $midtrans): RedirectResponse
     {
         $data = $request->validate([
@@ -1077,7 +1125,7 @@ class CustomerController extends Controller
         $metodeKode = $data['metode'];
         $metodeLabel = self::METODE[$metodeKode]['nama'];
         $waktuCheckout = Product::currentTime();
-        $orderId = 'MT-'.$waktuCheckout->format('ymd').'-'.Str::upper(Str::random(5));
+        $orderId = $this->generateUniqueOrderId($waktuCheckout);
 
         $order = null;
 
@@ -1095,40 +1143,11 @@ class CustomerController extends Controller
                     }
                 }
 
-                $terakhirDb = Order::query()
-                    ->orderByDesc('id')
-                    ->limit(100)
-                    ->get()
-                    ->flatMap(function ($ord) {
-                        $raw = $ord->tickets_payload;
-                        if (is_array($raw)) {
-                            $payload = $raw;
-                        } elseif (is_string($raw) && trim($raw) !== '') {
-                            $decoded = json_decode($raw, true);
-                            if (is_string($decoded)) {
-                                $decoded = json_decode($decoded, true);
-                            }
-                            $payload = is_array($decoded) ? $decoded : [];
-                        } else {
-                            $payload = [];
-                        }
-
-                        return collect($payload)->pluck('kode');
-                    })
-                    ->map(function ($kode) {
-                        if (is_string($kode) && preg_match('/^BKS-(\d+)-T\d+$/i', trim($kode), $m)) {
-                            return (int) $m[1];
-                        }
-
-                        return 0;
-                    })
-                    ->max() ?? 8841;
-
                 $grup         = $items->groupBy(fn ($i) => (int) $i->produk->toko_id);
                 $sisaPotongan = $ringkas->potongan;
                 $terakhir     = $grup->keys()->last();
                 $tiket        = [];
-                $baseNo       = max((int) session('tiket_counter', 8841), (int) $terakhirDb + 1, 8842);
+                $usedCodes    = [];
 
                 foreach ($grup as $tokoId => $barisToko) {
                     $subtotalToko = (int) $barisToko->sum('subtotal');
@@ -1143,8 +1162,7 @@ class CustomerController extends Controller
                     $tokoNama      = $storeModel?->name ?? ($barisToko->first()->produk->toko->nama ?? 'Mitra Toko');
                     $tokoAlamat    = $storeModel?->address ?: ($barisToko->first()->produk->toko->alamat ?: 'Alamat toko belum dicantumkan');
 
-                    $no = $baseNo++;
-                    $kodeTiket = 'BKS-'.$no.'-T'.$tokoId;
+                    $kodeTiket = $this->generateUniqueTicketCode($waktuCheckout, (int) $tokoId, $usedCodes);
 
                     $deadlineEfektifToko = $barisToko
                         ->map(function ($i) use ($terkunci, $waktuCheckout) {
@@ -1156,8 +1174,8 @@ class CustomerController extends Controller
                         ->sortBy(fn (Carbon $d) => $d->timestamp)
                         ->first();
 
-                    if (! $deadlineEfektifToko || $deadlineEfektifToko->lte($waktuCheckout)) {
-                        $deadlineEfektifToko = $waktuCheckout->copy()->addHours(2);
+                    if (! $deadlineEfektifToko) {
+                        $deadlineEfektifToko = $waktuCheckout->copy()->setTime(21, 0, 0);
                     }
 
                     $tiketItems = $barisToko->map(function ($i) use ($terkunci) {
@@ -1200,8 +1218,6 @@ class CustomerController extends Controller
                     ];
                 }
 
-                session(['tiket_counter' => $baseNo]);
-
                 foreach ($items as $i) {
                     $terkunci[$i->produk->id]->decrement('stock', $i->qty);
                 }
@@ -1215,6 +1231,11 @@ class CustomerController extends Controller
                 if ($namaPelanggan === '') {
                     $namaPelanggan = 'Pelanggan';
                 }
+
+                $earliestDeadlineTs = collect($tiket)->pluck('batas_ambil')->filter()->min();
+                $batasAmbilOrder = $earliestDeadlineTs
+                    ? Carbon::createFromTimestamp((int) $earliestDeadlineTs, $waktuCheckout->getTimezone())->format('Y-m-d H:i:s')
+                    : $waktuCheckout->copy()->setTime(21, 0, 0)->format('Y-m-d H:i:s');
 
                 $payloadOrder = [
                     'order_id'        => $orderId,
@@ -1242,6 +1263,9 @@ class CustomerController extends Controller
                 }
                 if (Schema::hasColumn('orders', 'store_id') && $singleStoreId !== null) {
                     $payloadOrder['store_id'] = $singleStoreId;
+                }
+                if (Schema::hasColumn('orders', 'batas_ambil')) {
+                    $payloadOrder['batas_ambil'] = $batasAmbilOrder;
                 }
 
                 $orderModel = Order::create($payloadOrder);
@@ -1430,7 +1454,7 @@ class CustomerController extends Controller
         $ditemukan = false;
 
         foreach ($tiketSession as &$t) {
-            $cocokKode = ($t['kode'] ?? null) === $kode;
+            $cocokKode = strcasecmp((string) ($t['kode'] ?? ''), $kode) === 0;
             $cocokOrder = $orderIdTerkait === '' || (($t['order_id'] ?? null) === $orderIdTerkait);
             if ($cocokKode && $cocokOrder) {
                 $t['status'] = 'selesai';
@@ -1458,7 +1482,7 @@ class CustomerController extends Controller
                     : (json_decode((string) ($order->tickets_payload ?? '[]'), true) ?: []);
 
                 foreach ($payload as &$pt) {
-                    if (($pt['kode'] ?? null) === $kode) {
+                    if (strcasecmp((string) ($pt['kode'] ?? ''), $kode) === 0) {
                         $pt['status'] = 'selesai';
                         $ditemukan = true;
                     }
@@ -1807,7 +1831,9 @@ class CustomerController extends Controller
                     'metode'      => (string) ($order->payment_method ?? 'Midtrans'),
                     'status'      => (string) ($order->status ?? 'pending'),
                     'dibuat'      => $order->created_at?->timestamp ?? $nowTs,
-                    'batas_ambil' => ($order->created_at?->timestamp ?? $nowTs) + 7200,
+                    'batas_ambil' => ! empty($order->batas_ambil)
+                        ? Carbon::parse($order->batas_ambil)->timestamp
+                        : ($order->created_at?->timestamp ?? $nowTs) + 7200,
                 ]];
             }
 
@@ -1870,7 +1896,7 @@ class CustomerController extends Controller
 
                 $batasTs = ! empty($itemTiket['batas_ambil'])
                     ? (int) $itemTiket['batas_ambil']
-                    : ($nowTs + 7200);
+                    : (! empty($order->batas_ambil) ? Carbon::parse($order->batas_ambil)->timestamp : ($nowTs + 7200));
 
                 $tokoId = (int) ($itemTiket['toko_id'] ?? ($order->store_id ?? 0));
                 $tokoNama = (string) ($itemTiket['toko'] ?? 'Mitra Toko');

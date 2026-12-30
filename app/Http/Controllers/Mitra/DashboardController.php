@@ -21,11 +21,11 @@ class DashboardController
             ?? 'pending'
         ));
 
-        if (in_array($raw, ['settlement', 'paid', 'capture', 'success'], true)) {
+        if (in_array($raw, ['settlement', 'paid', 'capture', 'success', 'lunas', 'aktif'], true)) {
             return 'settlement';
         }
 
-        if (in_array($raw, ['expire', 'expired', 'deny', 'cancel', 'cancelled', 'failed', 'failure'], true)) {
+        if (in_array($raw, ['expire', 'expired', 'deny', 'cancel', 'cancelled', 'failed', 'failure', 'kedaluwarsa', 'dibatalkan'], true)) {
             return 'expire';
         }
 
@@ -34,7 +34,116 @@ class DashboardController
 
     private function isBayarLunas(string $bayar): bool
     {
-        return in_array(strtolower($bayar), ['settlement', 'paid', 'capture', 'success'], true);
+        return in_array(strtolower($bayar), ['settlement', 'paid', 'capture', 'success', 'lunas', 'aktif'], true);
+    }
+
+    private function decodeTicketsPayload($raw): array
+    {
+        if (is_array($raw)) {
+            return $raw;
+        }
+
+        if (is_string($raw) && trim($raw) !== '') {
+            $decoded = json_decode($raw, true);
+            if (is_string($decoded)) {
+                $decoded = json_decode($decoded, true);
+            }
+
+            return is_array($decoded) ? $decoded : [];
+        }
+
+        return [];
+    }
+
+    private function resolveBatasAmbilRow(object $row, $toko, Carbon $dibuat): Carbon
+    {
+        $candidates = [
+            $row->batas_ambil ?? null,
+            $row->pickup_deadline ?? null,
+            $toko->pickup_end ?? null,
+            $toko->pickup_akhir ?? null,
+        ];
+
+        $payload = $this->decodeTicketsPayload($row->tickets_payload ?? null);
+        if (! empty($payload)) {
+            $storeId = (int) ($toko->id ?? ($row->store_id ?? 0));
+            foreach ($payload as $pt) {
+                $arr = is_array($pt) ? $pt : (array) $pt;
+                $ptStoreId = (int) ($arr['toko_id'] ?? 0);
+                if ($storeId === 0 || $ptStoreId === 0 || $ptStoreId === $storeId) {
+                    if (! empty($arr['batas_ambil'])) {
+                        $ts = is_numeric($arr['batas_ambil'])
+                            ? (int) $arr['batas_ambil']
+                            : Carbon::parse($arr['batas_ambil'])->timestamp;
+
+                        return Carbon::createFromTimestamp($ts, $dibuat->getTimezone());
+                    }
+                }
+            }
+        }
+
+        foreach ($candidates as $val) {
+            if (! empty($val)) {
+                return $this->parseBatasCarbon($val, $dibuat);
+            }
+        }
+
+        return $dibuat->copy()->setTime(21, 0, 0);
+    }
+
+    private function extractTicketSummary(object $row, $toko): array
+    {
+        $payload = $this->decodeTicketsPayload($row->tickets_payload ?? null);
+        $storeId = (int) ($toko->id ?? ($row->store_id ?? 0));
+        $matchedTicket = null;
+
+        foreach ($payload as $pt) {
+            $arr = is_array($pt) ? $pt : (array) $pt;
+            $ptStoreId = (int) ($arr['toko_id'] ?? 0);
+            if ($storeId === 0 || $ptStoreId === 0 || $ptStoreId === $storeId) {
+                $matchedTicket = $arr;
+                break;
+            }
+        }
+
+        $kode = (string) ($matchedTicket['kode'] ?? ($row->kode ?? $row->order_code ?? ('BKS-' . $row->id)));
+        $itemSummary = (string) ($row->item ?? $row->items_summary ?? '');
+
+        if ($itemSummary === '' && $matchedTicket && ! empty($matchedTicket['items']) && is_array($matchedTicket['items'])) {
+            $itemSummary = collect($matchedTicket['items'])->map(function ($it) {
+                $arr = is_array($it) ? $it : (array) $it;
+                $nama = (string) ($arr['nama'] ?? 'Paket Surplus');
+                $qty = max(1, (int) ($arr['qty'] ?? 1));
+
+                return $nama . ' ×' . $qty;
+            })->implode(', ');
+        }
+
+        if ($itemSummary === '') {
+            $itemSummary = 'Paket Surplus';
+        }
+
+        $total = isset($matchedTicket['total'])
+            ? (int) $matchedTicket['total']
+            : (int) ($row->total ?? $row->total_amount ?? 0);
+
+        $statusAmbil = (string) ($row->status_ambil ?? $row->pickup_status ?? '');
+        if ($statusAmbil === '') {
+            $ptStatus = strtolower((string) ($matchedTicket['status'] ?? ''));
+            $statusAmbil = match ($ptStatus) {
+                'selesai' => 'selesai',
+                'kedaluwarsa', 'expired' => 'kedaluwarsa',
+                default => 'menunggu',
+            };
+        }
+
+        return [
+            'kode' => $kode,
+            'item' => $itemSummary,
+            'total' => $total,
+            'status_ambil' => $statusAmbil,
+            'ticket' => $matchedTicket,
+        ];
     }
 
     public function index(Request $request)
@@ -86,13 +195,19 @@ class DashboardController
         if (Schema::hasTable('orders')) {
             $query = DB::table('orders');
             if ($toko && Schema::hasColumn('orders', 'store_id')) {
-                $query->where('store_id', $toko->id);
+                $query->where(function ($q) use ($toko) {
+                    $q->where('store_id', $toko->id);
+                    if (Schema::hasColumn('orders', 'tickets_payload')) {
+                        $q->orWhere('tickets_payload', 'like', '%"toko_id":' . (int) $toko->id . '%');
+                    }
+                });
             }
             $rows = $query->orderByDesc('id')->get();
         }
 
-        $normalized = $rows->map(function ($row) {
-            $statusAmbil = (string) ($row->status_ambil ?? $row->pickup_status ?? 'menunggu');
+        $normalized = $rows->map(function ($row) use ($toko) {
+            $summary = $this->extractTicketSummary($row, $toko);
+            $statusAmbil = $summary['status_ambil'];
             if (! in_array($statusAmbil, ['menunggu', 'selesai', 'kedaluwarsa'], true)) {
                 $statusAmbil = 'menunggu';
             }
@@ -100,14 +215,14 @@ class DashboardController
             $bayar = $this->resolveBayarStatus($row);
 
             $dibuat = ! empty($row->created_at) ? Carbon::parse($row->created_at) : now();
-            $batasAmbil = ! empty($row->batas_ambil) ? Carbon::parse($row->batas_ambil) : $dibuat->copy()->addHours(2);
+            $batasAmbil = $this->resolveBatasAmbilRow($row, $toko, $dibuat);
             $diambilAt = ! empty($row->diambil_at) ? Carbon::parse($row->diambil_at) : null;
 
             return (object) [
-                'kode' => (string) ($row->kode ?? $row->order_code ?? ('BKS-' . $row->id)),
+                'kode' => $summary['kode'],
                 'pembeli' => (string) ($row->pembeli ?? $row->customer_name ?? 'Pembeli'),
-                'item' => (string) ($row->item ?? $row->items_summary ?? 'Paket Surplus'),
-                'total' => (int) ($row->total ?? $row->total_amount ?? 0),
+                'item' => $summary['item'],
+                'total' => $summary['total'],
                 'bayar' => $bayar,
                 'metode' => (string) ($row->metode ?? $row->payment_method ?? 'QRIS'),
                 'dibuat' => $dibuat,
@@ -213,37 +328,92 @@ class DashboardController
 
         if ($aksi === 'validasi-tiket') {
             $validated = $request->validate([
-                'kode' => ['required', 'string', 'max:30'],
+                'kode' => ['required', 'string', 'max:60'],
             ]);
 
             $kode = strtoupper(trim($validated['kode']));
             $toko = $this->resolveToko($request);
             $ditemukan = false;
+            $kodeTerdeteksi = $kode;
 
             if (Schema::hasTable('orders')) {
-                $query = DB::table('orders')->whereRaw('UPPER(kode) = ?', [$kode]);
+                $query = DB::table('orders')->orderByDesc('id');
                 if ($toko && Schema::hasColumn('orders', 'store_id')) {
-                    $query->where('store_id', $toko->id);
+                    $query->where(function ($q) use ($toko) {
+                        $q->where('store_id', $toko->id);
+                        if (Schema::hasColumn('orders', 'tickets_payload')) {
+                            $q->orWhere('tickets_payload', 'like', '%"toko_id":' . (int) $toko->id . '%');
+                        }
+                    });
                 }
-                $order = $query->first();
 
-                if ($order) {
+                $candidates = $query->limit(250)->get();
+                $matchedOrder = null;
+                $matchedIndex = null;
+
+                foreach ($candidates as $row) {
+                    $rowKode = strtoupper(trim((string) ($row->kode ?? $row->order_code ?? $row->order_id ?? '')));
+                    if ($rowKode !== '' && $rowKode === $kode) {
+                        $matchedOrder = $row;
+                        break;
+                    }
+
+                    $payload = $this->decodeTicketsPayload($row->tickets_payload ?? null);
+                    foreach ($payload as $idx => $pt) {
+                        $arr = is_array($pt) ? $pt : (array) $pt;
+                        $ptKode = strtoupper(trim((string) ($arr['kode'] ?? '')));
+                        if ($ptKode !== '' && $ptKode === $kode) {
+                            $matchedOrder = $row;
+                            $matchedIndex = $idx;
+                            $kodeTerdeteksi = $ptKode;
+                            break 2;
+                        }
+                    }
+                }
+
+                if ($matchedOrder) {
                     $ditemukan = true;
                     $updateData = [];
+
                     if (Schema::hasColumn('orders', 'status_ambil')) {
                         $updateData['status_ambil'] = 'selesai';
                     }
                     if (Schema::hasColumn('orders', 'diambil_at')) {
                         $updateData['diambil_at'] = now();
                     }
+
+                    $payload = $this->decodeTicketsPayload($matchedOrder->tickets_payload ?? null);
+                    if (! empty($payload)) {
+                        $allDone = true;
+                        foreach ($payload as $idx => &$pt) {
+                            $arr = is_array($pt) ? $pt : (array) $pt;
+                            $ptKode = strtoupper(trim((string) ($arr['kode'] ?? '')));
+                            if ($matchedIndex !== null ? ($idx === $matchedIndex) : ($ptKode === $kode)) {
+                                $arr['status'] = 'selesai';
+                            }
+                            if (($arr['status'] ?? '') !== 'selesai') {
+                                $allDone = false;
+                            }
+                            $pt = $arr;
+                        }
+                        unset($pt);
+
+                        if (Schema::hasColumn('orders', 'tickets_payload')) {
+                            $updateData['tickets_payload'] = json_encode($payload);
+                        }
+                        if ($allDone && Schema::hasColumn('orders', 'status')) {
+                            $updateData['status'] = 'selesai';
+                        }
+                    }
+
                     if (! empty($updateData)) {
-                        DB::table('orders')->where('id', $order->id)->update($updateData);
+                        DB::table('orders')->where('id', $matchedOrder->id)->update($updateData);
                     }
                 }
             }
 
             $pesan = $ditemukan
-                ? "Tiket {$kode} berhasil divalidasi dan pesanan ditandai selesai."
+                ? "Kode {$kodeTerdeteksi} terdeteksi! Pesanan sudah diambil dan ditandai selesai."
                 : "Kode tiket {$kode} tidak ditemukan pada pesanan aktif toko.";
             $tipe = $ditemukan ? 'success' : 'error';
 
@@ -253,6 +423,7 @@ class DashboardController
                 return response()->json([
                     'tipe' => $tipe,
                     'message' => $pesan,
+                    'kode' => $kodeTerdeteksi,
                     'sync' => [
                         'kpi' => $data['kpi'],
                         'menunggu' => $data['menunggu_sync'],
@@ -1254,14 +1425,20 @@ class DashboardController
         if (Schema::hasTable('orders')) {
             $query = DB::table('orders');
             if ($toko && Schema::hasColumn('orders', 'store_id')) {
-                $query->where('store_id', $toko->id);
+                $query->where(function ($q) use ($toko) {
+                    $q->where('store_id', $toko->id);
+                    if (Schema::hasColumn('orders', 'tickets_payload')) {
+                        $q->orWhere('tickets_payload', 'like', '%"toko_id":' . (int) $toko->id . '%');
+                    }
+                });
             }
             $orders = $query->orderByDesc('id')->get();
         }
 
         $today = now()->format('Y-m-d');
-        $selesaiHariIni = $orders->filter(function ($r) use ($today) {
-            $status = (string) ($r->status_ambil ?? $r->pickup_status ?? '');
+        $selesaiHariIni = $orders->filter(function ($r) use ($today, $toko) {
+            $summary = $this->extractTicketSummary($r, $toko);
+            $status = $summary['status_ambil'];
             $tgl = ! empty($r->diambil_at) ? Carbon::parse($r->diambil_at)->format('Y-m-d') : '';
 
             return $status === 'selesai'
@@ -1269,8 +1446,9 @@ class DashboardController
                 && $this->isBayarLunas($this->resolveBayarStatus($r));
         });
 
-        $menungguRows = $orders->filter(function ($r) {
-            $status = (string) ($r->status_ambil ?? $r->pickup_status ?? 'menunggu');
+        $menungguRows = $orders->filter(function ($r) use ($toko) {
+            $summary = $this->extractTicketSummary($r, $toko);
+            $status = $summary['status_ambil'];
             $bayar = $this->resolveBayarStatus($r);
 
             return $status === 'menunggu' && $this->isBayarLunas($bayar);
@@ -1322,13 +1500,15 @@ class DashboardController
             ],
         ];
 
-        $menunggu = $menungguRows->map(function ($r) {
-            $batas = ! empty($r->batas_ambil) ? Carbon::parse($r->batas_ambil)->format('H:i') : '21:00';
+        $menunggu = $menungguRows->map(function ($r) use ($toko) {
+            $summary = $this->extractTicketSummary($r, $toko);
+            $dibuat = ! empty($r->created_at) ? Carbon::parse($r->created_at) : now();
+            $batas = $this->resolveBatasAmbilRow($r, $toko, $dibuat)->format('H:i');
 
             return (object) [
-                'kode' => (string) ($r->kode ?? $r->order_code ?? ('BKS-' . $r->id)),
-                'pembeli' => (string) ($r->pembeli ?? $r->customer_name ?? 'Pembeli'),
-                'item' => (string) ($r->item ?? $r->items_summary ?? 'Paket Surplus'),
+                'kode' => $summary['kode'],
+                'pembeli' => (string) ($r->pembeli ?? $row->customer_name ?? $r->customer_name ?? 'Pembeli'),
+                'item' => $summary['item'],
                 'batas_ambil' => $batas,
                 'metode' => (string) ($r->metode ?? $r->payment_method ?? 'QRIS'),
             ];

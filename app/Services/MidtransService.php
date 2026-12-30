@@ -10,10 +10,15 @@ class MidtransService
 {
     public function buatSnapToken(Order $order, array $itemDetails = [], ?string $metodeDipilih = null): string
     {
-        $serverKey = (string) config('midtrans.server_key');
+        $serverKey = trim((string) config('midtrans.server_key'));
         if ($serverKey === '') {
             throw new RuntimeException('MIDTRANS_SERVER_KEY belum diisi pada file .env.');
         }
+
+        $snapUrl = (string) (config('midtrans.snap_url')
+            ?: (config('midtrans.is_production')
+                ? 'https://app.midtrans.com/snap/v1/transactions'
+                : 'https://app.sandbox.midtrans.com/snap/v1/transactions'));
 
         $payload = [
             'transaction_details' => [
@@ -47,7 +52,7 @@ class MidtransService
         $response = Http::withBasicAuth($serverKey, '')
             ->acceptJson()
             ->timeout(20)
-            ->post(config('midtrans.snap_url'), $payload);
+            ->post($snapUrl, $payload);
 
         if ($response->failed() || empty($response->json('token'))) {
             $pesan = $response->json('error_messages.0') ?? $response->body();
@@ -59,15 +64,20 @@ class MidtransService
 
     public function cekStatusTransaksi(string $orderId): array
     {
-        $serverKey = (string) config('midtrans.server_key');
+        $serverKey = trim((string) config('midtrans.server_key'));
         if ($serverKey === '') {
             return [];
         }
 
+        $apiBaseUrl = (string) (config('midtrans.api_base_url')
+            ?: (config('midtrans.is_production')
+                ? 'https://api.midtrans.com/v2'
+                : 'https://api.sandbox.midtrans.com/v2'));
+
         $response = Http::withBasicAuth($serverKey, '')
             ->acceptJson()
             ->timeout(15)
-            ->get(config('midtrans.api_base_url').'/'.$orderId.'/status');
+            ->get($apiBaseUrl.'/'.$orderId.'/status');
 
         if ($response->failed()) {
             return [];
@@ -78,7 +88,7 @@ class MidtransService
 
     public function validasiSignature(array $notif): bool
     {
-        $serverKey   = (string) config('midtrans.server_key');
+        $serverKey   = trim((string) config('midtrans.server_key'));
         $orderId     = (string) ($notif['order_id'] ?? '');
         $statusCode  = (string) ($notif['status_code'] ?? '');
         $grossAmount = (string) ($notif['gross_amount'] ?? '');
