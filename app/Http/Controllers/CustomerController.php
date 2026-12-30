@@ -1404,16 +1404,9 @@ class CustomerController extends Controller
             ?? ''
         ));
 
-        $orderIdMidtransCek = (Schema::hasColumn('orders', 'midtrans_order_id') && ! empty($order->midtrans_order_id))
-            ? (string) $order->midtrans_order_id
-            : (string) $order->order_id;
-
         $apiStatus = [];
         try {
-            $apiStatus = $midtrans->cekStatusTransaksi($orderIdMidtransCek);
-            if (empty($apiStatus) && $orderIdMidtransCek !== (string) $order->order_id) {
-                $apiStatus = $midtrans->cekStatusTransaksi((string) $order->order_id);
-            }
+            $apiStatus = $midtrans->cekStatusTransaksi((string) $order->order_id);
         } catch (Throwable) {
             $apiStatus = [];
         }
@@ -1448,55 +1441,6 @@ class CustomerController extends Controller
 
         return redirect()->route('tiket.index')
             ->with('success', 'Status pesanan diperbarui menjadi: '.strtoupper($orderSegar->status).'.');
-    }
-
-    public function pembayaranGantiMetode(Request $request, string $orderId, MidtransService $midtrans): RedirectResponse
-    {
-        $data = $request->validate([
-            'metode' => ['nullable', Rule::in(array_merge(['all'], array_keys(self::METODE)))],
-        ]);
-
-        $order = $this->temukanOrderCustomer($request, $orderId);
-
-        if (in_array(strtolower((string) $order->status), ['lunas', 'aktif', 'selesai'], true)) {
-            return redirect()->route('pembayaran.show', $order->order_id)
-                ->with('info', 'Pesanan ini sudah lunas.');
-        }
-
-        $metodeDipilih = $data['metode'] ?? 'all';
-        $allowAll = $metodeDipilih === 'all';
-        $attemptOrderId = $order->order_id.'-R'.Str::upper(Str::random(4));
-
-        try {
-            $snapToken = $midtrans->buatSnapToken(
-                $order,
-                [],
-                $allowAll ? null : $metodeDipilih,
-                $attemptOrderId,
-                $allowAll
-            );
-
-            $label = $allowAll
-                ? 'Semua Metode (Snap)'
-                : (self::METODE[$metodeDipilih]['nama'] ?? 'Midtrans');
-
-            $update = [
-                'snap_token'      => $snapToken,
-                'payment_method'  => $label,
-                'midtrans_status' => 'pending',
-            ];
-
-            if (Schema::hasColumn('orders', 'midtrans_order_id')) {
-                $update['midtrans_order_id'] = $attemptOrderId;
-            }
-
-            $order->update($update);
-        } catch (Throwable $e) {
-            return back()->with('error', 'Gagal membuat sesi pembayaran baru: '.$e->getMessage());
-        }
-
-        return redirect()->route('pembayaran.show', $order->order_id)
-            ->with('success', 'Sesi pembayaran baru dibuat. Silakan pilih metode pembayaran pada popup Snap.');
     }
 
     public function tiketSelesai(Request $request, string $kode): RedirectResponse
@@ -1568,16 +1512,7 @@ class CustomerController extends Controller
         }
 
         $notifOrderId = (string) ($notif['order_id'] ?? '');
-        $order = Order::where('order_id', $notifOrderId)
-            ->when(
-                Schema::hasColumn('orders', 'midtrans_order_id'),
-                fn ($q) => $q->orWhere('midtrans_order_id', $notifOrderId)
-            )
-            ->first();
-
-        if (! $order && preg_match('/^(.+)-R[A-Z0-9]{4}$/i', $notifOrderId, $m)) {
-            $order = Order::where('order_id', $m[1])->first();
-        }
+        $order = Order::where('order_id', $notifOrderId)->first();
 
         if (! $order) {
             return response()->json(['message' => 'Order not found'], 404);

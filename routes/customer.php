@@ -69,8 +69,7 @@ Route::post('/newsletter', [CustomerController::class, 'newsletter'])->name('new
 Route::post('/checkout', [CustomerController::class, 'checkout'])->middleware('auth')->name('checkout.proses');
 Route::get('/pembayaran/{orderId}', [CustomerController::class, 'pembayaran'])->middleware('auth')->name('pembayaran.show');
 Route::post('/pembayaran/{orderId}/sinkron', [CustomerController::class, 'pembayaranSinkron'])->middleware('auth')->name('pembayaran.sinkron');
-Route::post('/tiket/{kode}/selesai', [CustomerController::class, 'tiketSelesai'])->middleware('auth')->name('tiket.selesai');
-Route::post('/pembayaran/{orderId}/ganti-metode', [CustomerController::class, 'pembayaranGantiMetode'])->middleware('auth')->name('pembayaran.ganti-metode');
+Route::post('/tiket/{kode}/selesai', [CustomerController::class, 'tiketSelesai'])->middleware('auth')->name('tiket.elesai');
 
 // Webhook Notifikasi Midtrans (tanpa auth)
 Route::post('/midtrans/notification', [CustomerController::class, 'midtransNotification'])->name('midtrans.notification');

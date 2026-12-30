@@ -24,11 +24,6 @@
         $snapScriptUrl = $snapIsProduction
             ? 'https://app.midtrans.com/snap/snap.js'
             : 'https://app.sandbox.midtrans.com/snap/snap.js';
-        $snapRedirectUrl = !empty($order->snap_token)
-            ? ($snapIsProduction
-                ? 'https://app.midtrans.com/snap/v2/vtweb/'.$order->snap_token
-                : 'https://app.sandbox.midtrans.com/snap/v2/vtweb/'.$order->snap_token)
-            : null;
     @endphp
 
     <div class="space-y-6">
@@ -68,15 +63,6 @@
                             <p class="text-sm font-bold text-stone-800">{{ $order->payment_method ?? 'Midtrans' }}</p>
                         </div>
                     </div>
-
-                    @if (! $sudahLunas && ! $snapIsProduction)
-                        <div class="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs leading-relaxed text-amber-900">
-                            <p class="font-bold">Catatan Mode Sandbox (TEST)</p>
-                            <p class="mt-0.5">
-                                Jika di popup Snap muncul <strong>Failed to Load QR</strong>, klik <strong>Tampilkan Semua Metode (Snap Baru)</strong> untuk membuka daftar channel lain (misalnya VA), atau buka Snap di tab baru.
-                            </p>
-                        </div>
-                    @endif
 
                     <div class="mt-4 space-y-4">
                         @forelse ($tickets as $tiket)
@@ -138,28 +124,10 @@
                                     class="w-full rounded-2xl bg-orange-600 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700">
                                 Bayar Sekarang (Midtrans)
                             </button>
-
-                            @if ($snapRedirectUrl)
-                                <a href="{{ $snapRedirectUrl }}" target="_blank" rel="noopener noreferrer"
-                                   class="block w-full rounded-2xl border border-orange-200 bg-orange-50 px-4 py-2.5 text-center text-xs font-bold text-orange-700 transition hover:bg-orange-100">
-                                    Buka Snap di Tab Baru
-                                </a>
-                            @endif
                         @elseif (! $sudahLunas && empty($order->snap_token))
                             <div class="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-                                Snap token belum terbit. Klik tombol di bawah untuk membuat sesi pembayaran baru.
+                                Snap token belum terbit. Silakan cek atau sinkronkan status pesanan.
                             </div>
-                        @endif
-
-                        @if (! $sudahLunas && \Illuminate\Support\Facades\Route::has('pembayaran.ganti-metode'))
-                            <form method="POST" action="{{ route('pembayaran.ganti-metode', $order->order_id) }}">
-                                @csrf
-                                <input type="hidden" name="metode" value="all">
-                                <button type="submit"
-                                        class="w-full rounded-2xl border border-stone-300 bg-white px-4 py-2.5 text-xs font-bold text-stone-800 transition hover:border-orange-400 hover:text-orange-600">
-                                    Tampilkan Semua Metode (Snap Baru)
-                                </button>
-                            </form>
                         @endif
 
                         <form id="form-sinkron-pembayaran" method="POST" action="{{ route('pembayaran.sinkron', $order->order_id) }}">

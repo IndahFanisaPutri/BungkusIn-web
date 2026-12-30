@@ -17,13 +17,8 @@ class MidtransService
         'va-mandiri' => ['echannel'],
     ];
 
-    public function buatSnapToken(
-        Order $order,
-        array $itemDetails = [],
-        ?string $metodeDipilih = null,
-        ?string $overrideOrderId = null,
-        bool $allowAllPayments = false
-    ): string {
+    public function buatSnapToken(Order $order, array $itemDetails = [], ?string $metodeDipilih = null): string
+    {
         $serverKey = trim((string) config('midtrans.server_key'));
         if ($serverKey === '') {
             throw new RuntimeException('MIDTRANS_SERVER_KEY belum diisi pada file .env.');
@@ -36,11 +31,10 @@ class MidtransService
                 : 'https://app.sandbox.midtrans.com/snap/v1/transactions'));
 
         $grossAmount = max(1, (int) round((float) $order->total_amount));
-        $orderId = trim((string) ($overrideOrderId ?: $order->order_id));
 
         $payload = [
             'transaction_details' => [
-                'order_id'     => $orderId,
+                'order_id'     => $order->order_id,
                 'gross_amount' => $grossAmount,
             ],
             'customer_details' => [
@@ -62,8 +56,7 @@ class MidtransService
         }
 
         $metodeKey = $metodeDipilih ? strtolower(trim($metodeDipilih)) : null;
-
-        if (! $allowAllPayments && $metodeKey && isset(self::PAYMENT_MAP[$metodeKey])) {
+        if ($metodeKey && isset(self::PAYMENT_MAP[$metodeKey])) {
             $payload['enabled_payments'] = self::PAYMENT_MAP[$metodeKey];
         }
 
@@ -75,7 +68,7 @@ class MidtransService
         if ($response->failed() || empty($response->json('token'))) {
             $pesan = $response->json('error_messages.0') ?? $response->body();
 
-            if (! $allowAllPayments && isset($payload['enabled_payments'])) {
+            if (isset($payload['enabled_payments'])) {
                 unset($payload['enabled_payments']);
 
                 $retry = Http::withBasicAuth($serverKey, '')
