@@ -12,6 +12,31 @@ use Illuminate\Support\Str;
 
 class DashboardController
 {
+    private function resolveBayarStatus(object $row): string
+    {
+        $raw = strtolower((string) (
+            $row->bayar
+            ?? $row->payment_status
+            ?? $row->midtrans_status
+            ?? 'pending'
+        ));
+
+        if (in_array($raw, ['settlement', 'paid', 'capture', 'success'], true)) {
+            return 'settlement';
+        }
+
+        if (in_array($raw, ['expire', 'expired', 'deny', 'cancel', 'cancelled', 'failed', 'failure'], true)) {
+            return 'expire';
+        }
+
+        return 'pending';
+    }
+
+    private function isBayarLunas(string $bayar): bool
+    {
+        return in_array(strtolower($bayar), ['settlement', 'paid', 'capture', 'success'], true);
+    }
+
     public function index(Request $request)
     {
         $toko = $this->resolveToko($request);
@@ -72,10 +97,7 @@ class DashboardController
                 $statusAmbil = 'menunggu';
             }
 
-            $bayar = strtolower((string) ($row->bayar ?? $row->payment_status ?? 'settlement'));
-            if (! in_array($bayar, ['settlement', 'pending', 'expire'], true)) {
-                $bayar = in_array($bayar, ['paid', 'capture', 'success'], true) ? 'settlement' : 'pending';
-            }
+            $bayar = $this->resolveBayarStatus($row);
 
             $dibuat = ! empty($row->created_at) ? Carbon::parse($row->created_at) : now();
             $batasAmbil = ! empty($row->batas_ambil) ? Carbon::parse($row->batas_ambil) : $dibuat->copy()->addHours(2);
@@ -98,13 +120,21 @@ class DashboardController
             ];
         });
 
+        $validForMitra = $normalized->filter(function ($o) {
+            if ($o->status_ambil === 'kedaluwarsa') {
+                return true;
+            }
+
+            return $this->isBayarLunas($o->bayar);
+        });
+
         $hitung = [
-            'menunggu' => $normalized->where('status_ambil', 'menunggu')->count(),
-            'selesai' => $normalized->where('status_ambil', 'selesai')->count(),
-            'kedaluwarsa' => $normalized->where('status_ambil', 'kedaluwarsa')->count(),
+            'menunggu' => $validForMitra->where('status_ambil', 'menunggu')->count(),
+            'selesai' => $validForMitra->where('status_ambil', 'selesai')->count(),
+            'kedaluwarsa' => $validForMitra->where('status_ambil', 'kedaluwarsa')->count(),
         ];
 
-        $daftar = $normalized->where('status_ambil', $tab);
+        $daftar = $validForMitra->where('status_ambil', $tab);
 
         if ($tab === 'selesai') {
             if ($periode === 'hari_ini') {
@@ -991,15 +1021,16 @@ class DashboardController
         $komisiPersen = 10;
         $minWithdraw = 50000;
 
-        $totalKotor = $orders->sum(fn ($r) => (int) ($r->total ?? $r->total_amount ?? 0));
+        $paidOrders = $orders->filter(fn ($r) => $this->isBayarLunas($this->resolveBayarStatus($r)));
+
+        $totalKotor = $paidOrders->sum(fn ($r) => (int) ($r->total ?? $r->total_amount ?? 0));
         $totalKomisi = (int) round($totalKotor * ($komisiPersen / 100));
         $totalBersih = max(0, $totalKotor - $totalKomisi);
 
-        $tertahan = $orders->filter(function ($r) {
+        $tertahan = $paidOrders->filter(function ($r) {
             $status = (string) ($r->status_ambil ?? $r->pickup_status ?? 'menunggu');
-            $bayar = strtolower((string) ($r->bayar ?? $r->payment_status ?? 'settlement'));
 
-            return $status === 'menunggu' && in_array($bayar, ['settlement', 'paid', 'capture', 'success'], true);
+            return $status === 'menunggu';
         })->sum(function ($r) use ($komisiPersen) {
             $kotor = (int) ($r->total ?? $r->total_amount ?? 0);
 
@@ -1056,14 +1087,12 @@ class DashboardController
             'atas_nama' => (string) ($toko->account_holder ?? $toko->atas_nama ?? ($toko->name ?? ($user->name ?? 'Mitra BungkusIn'))),
         ];
 
-        $riwayat = $orders->map(function ($r) use ($komisiPersen) {
+        $riwayat = $paidOrders->map(function ($r) use ($komisiPersen) {
             $statusAmbil = (string) ($r->status_ambil ?? $r->pickup_status ?? 'menunggu');
-            $bayar = strtolower((string) ($r->bayar ?? $r->payment_status ?? 'settlement'));
-            $isPaid = in_array($bayar, ['settlement', 'paid', 'capture', 'success'], true);
 
             $status = $statusAmbil === 'selesai'
                 ? 'tersedia'
-                : ($isPaid ? 'tertahan' : 'dicairkan');
+                : 'tertahan';
 
             $kotor = (int) ($r->total ?? $r->total_amount ?? 0);
             $komisiOrder = (int) round($kotor * ($komisiPersen / 100));
@@ -1235,14 +1264,16 @@ class DashboardController
             $status = (string) ($r->status_ambil ?? $r->pickup_status ?? '');
             $tgl = ! empty($r->diambil_at) ? Carbon::parse($r->diambil_at)->format('Y-m-d') : '';
 
-            return $status === 'selesai' && $tgl === $today;
+            return $status === 'selesai'
+                && $tgl === $today
+                && $this->isBayarLunas($this->resolveBayarStatus($r));
         });
 
         $menungguRows = $orders->filter(function ($r) {
             $status = (string) ($r->status_ambil ?? $r->pickup_status ?? 'menunggu');
-            $bayar = strtolower((string) ($r->bayar ?? $r->payment_status ?? 'settlement'));
+            $bayar = $this->resolveBayarStatus($r);
 
-            return $status === 'menunggu' && in_array($bayar, ['settlement', 'paid', 'capture', 'success'], true);
+            return $status === 'menunggu' && $this->isBayarLunas($bayar);
         })->values();
 
         $pendapatanKotor = $selesaiHariIni->sum(fn ($r) => (int) ($r->total ?? $r->total_amount ?? 0));
