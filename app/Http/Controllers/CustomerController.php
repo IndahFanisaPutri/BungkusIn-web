@@ -1352,11 +1352,9 @@ class CustomerController extends Controller
         return redirect()->route('pembayaran.show', $order->order_id);
     }
 
-    public function pembayaran(string $orderId): ViewContract
+    public function pembayaran(Request $request, string $orderId): ViewContract
     {
-        $order = Order::where('order_id', $orderId)
-            ->when(Schema::hasColumn('orders', 'order_code'), fn ($q) => $q->orWhere('order_code', $orderId))
-            ->firstOrFail();
+        $order = $this->temukanOrderCustomer($request, $orderId);
 
         $orderIdsSession = collect(session('order_ids', []))
             ->push($order->order_id)
@@ -1378,9 +1376,7 @@ class CustomerController extends Controller
 
     public function pembayaranSinkron(Request $request, string $orderId, MidtransService $midtrans): RedirectResponse|JsonResponse
     {
-        $order = Order::where('order_id', $orderId)
-            ->when(Schema::hasColumn('orders', 'order_code'), fn ($q) => $q->orWhere('order_code', $orderId))
-            ->firstOrFail();
+        $order = $this->temukanOrderCustomer($request, $orderId);
 
         $orderIdsSession = collect(session('order_ids', []))
             ->push($order->order_id)
@@ -1408,9 +1404,16 @@ class CustomerController extends Controller
             ?? ''
         ));
 
+        $orderIdMidtransCek = (Schema::hasColumn('orders', 'midtrans_order_id') && ! empty($order->midtrans_order_id))
+            ? (string) $order->midtrans_order_id
+            : (string) $order->order_id;
+
         $apiStatus = [];
         try {
-            $apiStatus = $midtrans->cekStatusTransaksi($order->order_id);
+            $apiStatus = $midtrans->cekStatusTransaksi($orderIdMidtransCek);
+            if (empty($apiStatus) && $orderIdMidtransCek !== (string) $order->order_id) {
+                $apiStatus = $midtrans->cekStatusTransaksi((string) $order->order_id);
+            }
         } catch (Throwable) {
             $apiStatus = [];
         }
@@ -1445,6 +1448,55 @@ class CustomerController extends Controller
 
         return redirect()->route('tiket.index')
             ->with('success', 'Status pesanan diperbarui menjadi: '.strtoupper($orderSegar->status).'.');
+    }
+
+    public function pembayaranGantiMetode(Request $request, string $orderId, MidtransService $midtrans): RedirectResponse
+    {
+        $data = $request->validate([
+            'metode' => ['nullable', Rule::in(array_merge(['all'], array_keys(self::METODE)))],
+        ]);
+
+        $order = $this->temukanOrderCustomer($request, $orderId);
+
+        if (in_array(strtolower((string) $order->status), ['lunas', 'aktif', 'selesai'], true)) {
+            return redirect()->route('pembayaran.show', $order->order_id)
+                ->with('info', 'Pesanan ini sudah lunas.');
+        }
+
+        $metodeDipilih = $data['metode'] ?? 'all';
+        $allowAll = $metodeDipilih === 'all';
+        $attemptOrderId = $order->order_id.'-R'.Str::upper(Str::random(4));
+
+        try {
+            $snapToken = $midtrans->buatSnapToken(
+                $order,
+                [],
+                $allowAll ? null : $metodeDipilih,
+                $attemptOrderId,
+                $allowAll
+            );
+
+            $label = $allowAll
+                ? 'Semua Metode (Snap)'
+                : (self::METODE[$metodeDipilih]['nama'] ?? 'Midtrans');
+
+            $update = [
+                'snap_token'      => $snapToken,
+                'payment_method'  => $label,
+                'midtrans_status' => 'pending',
+            ];
+
+            if (Schema::hasColumn('orders', 'midtrans_order_id')) {
+                $update['midtrans_order_id'] = $attemptOrderId;
+            }
+
+            $order->update($update);
+        } catch (Throwable $e) {
+            return back()->with('error', 'Gagal membuat sesi pembayaran baru: '.$e->getMessage());
+        }
+
+        return redirect()->route('pembayaran.show', $order->order_id)
+            ->with('success', 'Sesi pembayaran baru dibuat. Silakan pilih metode pembayaran pada popup Snap.');
     }
 
     public function tiketSelesai(Request $request, string $kode): RedirectResponse
@@ -1515,7 +1567,18 @@ class CustomerController extends Controller
             return response()->json(['message' => 'Invalid signature'], 403);
         }
 
-        $order = Order::where('order_id', (string) ($notif['order_id'] ?? ''))->first();
+        $notifOrderId = (string) ($notif['order_id'] ?? '');
+        $order = Order::where('order_id', $notifOrderId)
+            ->when(
+                Schema::hasColumn('orders', 'midtrans_order_id'),
+                fn ($q) => $q->orWhere('midtrans_order_id', $notifOrderId)
+            )
+            ->first();
+
+        if (! $order && preg_match('/^(.+)-R[A-Z0-9]{4}$/i', $notifOrderId, $m)) {
+            $order = Order::where('order_id', $m[1])->first();
+        }
+
         if (! $order) {
             return response()->json(['message' => 'Order not found'], 404);
         }
@@ -1571,6 +1634,47 @@ class CustomerController extends Controller
     /* ======================================================================
      |  PEMBANTU
      | ====================================================================*/
+
+    private function temukanOrderCustomer(Request $request, string $orderId): Order
+    {
+        $order = Order::where('order_id', $orderId)
+            ->when(Schema::hasColumn('orders', 'order_code'), fn ($q) => $q->orWhere('order_code', $orderId))
+            ->firstOrFail();
+
+        $user = $request->user();
+        $sessionOrderIds = collect(session('order_ids', []))
+            ->push(session('last_order_id'))
+            ->map(fn ($id) => is_string($id) ? trim($id) : '')
+            ->filter()
+            ->all();
+
+        $role = strtolower((string) ($user?->role ?? ''));
+        $isPrivileged = in_array($role, ['admin', 'super_admin', 'superadmin', 'administrator'], true)
+            || (bool) ($user?->is_admin ?? false);
+
+        if ($isPrivileged) {
+            return $order;
+        }
+
+        $ownerMatch = $user && (
+            (int) ($order->user_id ?? 0) === (int) $user->id
+            || (Schema::hasColumn('orders', 'customer_id') && (int) ($order->customer_id ?? 0) === (int) $user->id)
+            || (! empty($order->customer_email) && strcasecmp((string) $order->customer_email, (string) $user->email) === 0)
+        );
+
+        $sessionMatch = in_array((string) $order->order_id, $sessionOrderIds, true)
+            || (Schema::hasColumn('orders', 'order_code') && ! empty($order->order_code) && in_array((string) $order->order_code, $sessionOrderIds, true));
+
+        $orderHasOwner = ! empty($order->user_id)
+            || (Schema::hasColumn('orders', 'customer_id') && ! empty($order->customer_id))
+            || ! empty($order->customer_email);
+
+        if ($orderHasOwner && ! $ownerMatch && ! $sessionMatch) {
+            abort(403);
+        }
+
+        return $order;
+    }
 
     private function produkTersediaSaatIni(): Collection
     {

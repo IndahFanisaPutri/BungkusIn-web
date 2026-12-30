@@ -75,7 +75,6 @@ class MidtransService
         if ($response->failed() || empty($response->json('token'))) {
             $pesan = $response->json('error_messages.0') ?? $response->body();
 
-            // Jika channel spesifik ditolak oleh konfigurasi merchant Midtrans, coba ulang tanpa membatasi enabled_payments
             if (! $allowAllPayments && isset($payload['enabled_payments'])) {
                 unset($payload['enabled_payments']);
 

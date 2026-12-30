@@ -12,18 +12,23 @@
         $sudahLunas = in_array($statusOrder, ['lunas', 'aktif', 'paid', 'settlement', 'capture', 'selesai'], true)
             || in_array($midtransStatus, ['settlement', 'capture'], true);
 
-        $snapClientKey = config('services.midtrans.client_key')
-            ?? config('midtrans.client_key')
+        $snapClientKey = config('midtrans.client_key')
+            ?? config('services.midtrans.client_key')
             ?? env('MIDTRANS_CLIENT_KEY', '');
         $snapIsProduction = filter_var(
-            config('services.midtrans.is_production')
-                ?? config('midtrans.is_production')
+            config('midtrans.is_production')
+                ?? config('services.midtrans.is_production')
                 ?? env('MIDTRANS_IS_PRODUCTION', false),
             FILTER_VALIDATE_BOOLEAN
         );
         $snapScriptUrl = $snapIsProduction
             ? 'https://app.midtrans.com/snap/snap.js'
             : 'https://app.sandbox.midtrans.com/snap/snap.js';
+        $snapRedirectUrl = !empty($order->snap_token)
+            ? ($snapIsProduction
+                ? 'https://app.midtrans.com/snap/v2/vtweb/'.$order->snap_token
+                : 'https://app.sandbox.midtrans.com/snap/v2/vtweb/'.$order->snap_token)
+            : null;
     @endphp
 
     <div class="space-y-6">
@@ -41,7 +46,6 @@
         </div>
 
         <div class="grid gap-6 lg:grid-cols-3">
-            {{-- Ringkasan Pesanan & Tiket --}}
             <div class="space-y-4 lg:col-span-2">
                 <section class="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6">
                     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-4">
@@ -69,7 +73,7 @@
                         <div class="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs leading-relaxed text-amber-900">
                             <p class="font-bold">Catatan Mode Sandbox (TEST)</p>
                             <p class="mt-0.5">
-                                Jika di dalam popup Snap muncul <strong>Failed to Load QR</strong> dan tombol Reload tetap gagal, itu berasal dari layanan QR Sandbox Midtrans (bukan rute Laravel). Coba tutup popup, buka ulang via <strong>Bayar Sekarang (Midtrans)</strong>, atau gunakan <strong>Cek / Sinkronkan Status</strong> setelah pembayaran/pengujian selesai.
+                                Jika di popup Snap muncul <strong>Failed to Load QR</strong>, klik <strong>Tampilkan Semua Metode (Snap Baru)</strong> untuk membuka daftar channel lain (misalnya VA), atau buka Snap di tab baru.
                             </p>
                         </div>
                     @endif
@@ -107,7 +111,6 @@
                 </section>
             </div>
 
-            {{-- Panel Rincian & Aksi Bayar --}}
             <aside class="space-y-4">
                 <section class="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6">
                     <h2 class="text-base font-bold text-stone-900">Rincian Biaya</h2>
@@ -135,10 +138,28 @@
                                     class="w-full rounded-2xl bg-orange-600 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700">
                                 Bayar Sekarang (Midtrans)
                             </button>
+
+                            @if ($snapRedirectUrl)
+                                <a href="{{ $snapRedirectUrl }}" target="_blank" rel="noopener noreferrer"
+                                   class="block w-full rounded-2xl border border-orange-200 bg-orange-50 px-4 py-2.5 text-center text-xs font-bold text-orange-700 transition hover:bg-orange-100">
+                                    Buka Snap di Tab Baru
+                                </a>
+                            @endif
                         @elseif (! $sudahLunas && empty($order->snap_token))
                             <div class="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-                                Snap token belum terbit saat checkout. Silakan cek status atau buat pesanan baru.
+                                Snap token belum terbit. Klik tombol di bawah untuk membuat sesi pembayaran baru.
                             </div>
+                        @endif
+
+                        @if (! $sudahLunas && \Illuminate\Support\Facades\Route::has('pembayaran.ganti-metode'))
+                            <form method="POST" action="{{ route('pembayaran.ganti-metode', $order->order_id) }}">
+                                @csrf
+                                <input type="hidden" name="metode" value="all">
+                                <button type="submit"
+                                        class="w-full rounded-2xl border border-stone-300 bg-white px-4 py-2.5 text-xs font-bold text-stone-800 transition hover:border-orange-400 hover:text-orange-600">
+                                    Tampilkan Semua Metode (Snap Baru)
+                                </button>
+                            </form>
                         @endif
 
                         <form id="form-sinkron-pembayaran" method="POST" action="{{ route('pembayaran.sinkron', $order->order_id) }}">
@@ -150,13 +171,6 @@
                                 {{ $sudahLunas ? 'Sinkronkan & Buka Tiket' : 'Cek / Sinkronkan Status' }}
                             </button>
                         </form>
-
-                        @if (! $sudahLunas)
-                            <a href="{{ route('keranjang.index') }}"
-                               class="block w-full rounded-2xl border border-stone-200 bg-[#FAF8F5] px-4 py-2.5 text-center text-xs font-semibold text-stone-600 transition hover:border-orange-300 hover:text-orange-600">
-                                Kembali ke Keranjang
-                            </a>
-                        @endif
                     </div>
                 </section>
             </aside>
@@ -190,9 +204,7 @@
                         window.snap.pay(snapToken, {
                             onSuccess: function (result) { kirimSinkron(result); },
                             onPending: function (result) { kirimSinkron(result); },
-                            onError: function () {
-                                // Biarkan user tetap di halaman untuk sinkron/kembali tanpa submit loop
-                            },
+                            onError: function () {},
                             onClose: function () {}
                         });
                     }
