@@ -23,9 +23,9 @@ use Illuminate\Validation\Rule;
 use Throwable;
 
 /**
-- Halaman publik & customer BungkusIn.
+ * Halaman publik & customer BungkusIn.
  *
-- SUMBER DATA: tabel `products`, `stores`, `orders`, dan `store_reviews` (Eloquent / Query Builder).
+ * SUMBER DATA: tabel `products`, `stores`, `orders`, dan `store_reviews` (Eloquent / Query Builder).
  */
 class CustomerController extends Controller
 {
@@ -1165,12 +1165,15 @@ class CustomerController extends Controller
                         $fotoAsli = $this->normalisasiUrlFoto(
                             $i->produk->foto ?? ($model ? $this->ekstrakFotoProduk($model) : null)
                         );
+                        if (is_string($fotoAsli) && str_starts_with($fotoAsli, 'data:image/')) {
+                            $fotoAsli = null;
+                        }
 
                         return [
                             'produk_id' => (int) $i->produk->id,
                             'slug'      => $i->produk->slug ?? $model?->slug,
-                            'nama'      => $i->produk->nama,
-                            'qty'       => $i->qty,
+                            'nama'      => Str::limit((string) $i->produk->nama, 120, ''),
+                            'qty'       => (int) $i->qty,
                             'ikon'      => $i->produk->ikon,
                             'foto'      => $fotoAsli,
                         ];
@@ -1182,12 +1185,12 @@ class CustomerController extends Controller
                             'kode'     => $kodeTiket,
                             'order_id' => $orderId,
                             'toko_id'  => (int) $tokoId,
-                            'toko'     => $tokoNama,
+                            'toko'     => Str::limit((string) $tokoNama, 100, ''),
                         ]),
                         'order_id'    => $orderId,
                         'toko_id'     => (int) $tokoId,
-                        'toko'        => $tokoNama,
-                        'alamat'      => $tokoAlamat,
+                        'toko'        => Str::limit((string) $tokoNama, 100, ''),
+                        'alamat'      => Str::limit((string) $tokoAlamat, 180, ''),
                         'items'       => $tiketItems,
                         'total'       => max(0, $subtotalToko - $potonganToko),
                         'metode'      => $metodeLabel,
@@ -1288,14 +1291,29 @@ class CustomerController extends Controller
 
         $tiketSessionLama = collect(session('tiket', []))->keyBy(fn ($t) => ($t['order_id'] ?? '').'|'.($t['kode'] ?? ''));
         foreach ($tiketBaru as $tb) {
+            unset($tb['qr_payload']);
+            foreach ($tb['items'] ?? [] as &$it) {
+                if (isset($it['foto']) && is_string($it['foto']) && str_starts_with($it['foto'], 'data:image/')) {
+                    $it['foto'] = null;
+                }
+            }
+            unset($it);
             $tb['order_db_id'] = (int) $order->id;
             $tiketSessionLama->put(($tb['order_id'] ?? '').'|'.($tb['kode'] ?? ''), $tb);
         }
 
-        $orderIdsSession = collect(session('order_ids', []))->push($order->order_id)->filter()->unique()->values()->all();
+        $tiketTersimpan = $tiketSessionLama->values()->take(-10)->values()->all();
 
-        session([
-            'tiket'         => $tiketSessionLama->values()->all(),
+        $orderIdsSession = collect(session('order_ids', []))
+            ->push($order->order_id)
+            ->filter()
+            ->unique()
+            ->take(-20)
+            ->values()
+            ->all();
+
+        session()->put([
+            'tiket'         => $tiketTersimpan,
             'order_ids'     => $orderIdsSession,
             'last_order_id' => $order->order_id,
             'keranjang'     => $cartSisa,
@@ -1305,8 +1323,9 @@ class CustomerController extends Controller
             session()->forget('voucher');
         }
 
-        return redirect()->route('pembayaran.show', $order->order_id)
-            ->with('success', 'Pesanan dibuat. Selesaikan pembayaran melalui Midtrans Snap untuk mengaktifkan tiket pick-up.');
+        session()->flash('success', 'Pesanan dibuat. Selesaikan pembayaran melalui Midtrans Snap untuk mengaktifkan tiket pick-up.');
+
+        return redirect()->route('pembayaran.show', $order->order_id);
     }
 
     public function pembayaran(string $orderId): ViewContract
@@ -1319,6 +1338,7 @@ class CustomerController extends Controller
             ->push($order->order_id)
             ->filter()
             ->unique()
+            ->take(-20)
             ->values()
             ->all();
 
@@ -1342,6 +1362,7 @@ class CustomerController extends Controller
             ->push($order->order_id)
             ->filter()
             ->unique()
+            ->take(-20)
             ->values()
             ->all();
 
@@ -1908,7 +1929,26 @@ class CustomerController extends Controller
     {
         $tiketGabungan = $this->kumpulkanSemuaTiket($request);
         if (! empty($tiketGabungan)) {
-            session(['tiket' => $tiketGabungan]);
+            $ringkasSession = collect($tiketGabungan)
+                ->take(-10)
+                ->map(function ($t) {
+                    $arr = is_array($t) ? $t : (array) $t;
+                    unset($arr['qr_payload']);
+                    if (! empty($arr['items']) && is_array($arr['items'])) {
+                        foreach ($arr['items'] as &$it) {
+                            if (is_array($it) && isset($it['foto']) && is_string($it['foto']) && str_starts_with($it['foto'], 'data:image/')) {
+                                $it['foto'] = null;
+                            }
+                        }
+                        unset($it);
+                    }
+
+                    return $arr;
+                })
+                ->values()
+                ->all();
+
+            session(['tiket' => $ringkasSession]);
         }
     }
 
