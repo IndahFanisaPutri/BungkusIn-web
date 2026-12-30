@@ -1,326 +1,189 @@
-@extends('layouts.mitra')
-@section('title', 'Pesanan & Pick-Up')
-@section('page_title', 'Pesanan & Pick-Up')
+@extends('layouts.app') {{-- atau ganti ke nama layout customer jika berbeda --}}
+@section('title', 'Pembayaran Pesanan')
 
 @section('content')
     @php
-        $tabs = ['menunggu' => 'Menunggu Diambil', 'selesai' => 'Selesai', 'kedaluwarsa' => 'Kedaluwarsa'];
-        $toneAmbil = ['menunggu' => 'orange', 'selesai' => 'emerald', 'kedaluwarsa' => 'stone'];
-        $labelAmbil = ['menunggu' => 'Menunggu Diambil', 'selesai' => 'Selesai', 'kedaluwarsa' => 'Kedaluwarsa'];
-        $toneBayar = ['settlement' => 'emerald', 'pending' => 'amber', 'expire' => 'stone'];
-        $inputTiket = 'w-full rounded-2xl border border-stone-200 bg-white px-4 py-3 font-mono text-base font-bold uppercase tracking-widest text-stone-900 placeholder:font-sans placeholder:text-sm placeholder:font-normal placeholder:normal-case placeholder:tracking-normal placeholder:text-stone-400 focus:border-orange-500 focus:outline-none focus:ring-4 focus:ring-orange-500/15';
-        $isSelesai = $tab === 'selesai';
-        $colCount = $isSelesai ? 9 : 8;
-        $periodeAktif = $periode ?? 'semua';
-        $tglAktif = $tanggalFilter ?? '';
-        $blnAktif = $bulanFilter ?? '';
+        $tickets = is_array($order->tickets_payload)
+            ? $order->tickets_payload
+            : (json_decode((string) ($order->tickets_payload ?? '[]'), true) ?: []);
+
+        $statusOrder = strtolower((string) ($order->status ?? 'pending'));
+        $midtransStatus = strtolower((string) ($order->midtrans_status ?? 'pending'));
+        $sudahLunas = in_array($statusOrder, ['lunas', 'aktif', 'paid', 'settlement', 'capture', 'selesai'], true)
+            || in_array($midtransStatus, ['settlement', 'capture'], true);
+
+        $snapClientKey = config('services.midtrans.client_key')
+            ?? config('midtrans.client_key')
+            ?? env('MIDTRANS_CLIENT_KEY', '');
+        $snapIsProduction = filter_var(
+            config('services.midtrans.is_production')
+                ?? config('midtrans.is_production')
+                ?? env('MIDTRANS_IS_PRODUCTION', false),
+            FILTER_VALIDATE_BOOLEAN
+        );
+        $snapScriptUrl = $snapIsProduction
+            ? 'https://app.midtrans.com/snap/snap.js'
+            : 'https://app.sandbox.midtrans.com/snap/snap.js';
     @endphp
 
-    {{-- ====== VERIFIKASI KODE TIKET (SCAN QR KAMERA / ALAT SCANNER / INPUT MANUAL) ====== --}}
-    <section class="rounded-3xl border border-orange-200 bg-orange-50 p-5 shadow-sm sm:p-6">
-        <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div class="min-w-0 lg:max-w-lg">
-                <h2 class="text-lg font-bold text-stone-900">Verifikasi Kode Tiket Pick-Up</h2>
-                <p class="mt-0.5 text-sm text-stone-600">Scan QR Code pembeli via kamera, gunakan alat scanner, atau masukkan kode tiket sebelum makanan diserahkan.</p>
+    <div class="space-y-6">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+                <h1 class="text-2xl font-bold text-stone-900">Pembayaran Pesanan</h1>
+                <p class="mt-0.5 text-sm text-stone-600">
+                    Order ID: <span class="font-mono font-bold text-stone-900">{{ $order->order_id }}</span>
+                </p>
             </div>
-
-            <div class="flex w-full flex-col gap-2.5 sm:flex-row sm:items-center lg:w-auto">
-                <button type="button" id="btn-toggle-scanner-pesanan"
-                        class="inline-flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-2xl border border-orange-300 bg-white px-4 py-3 text-sm font-bold text-orange-700 shadow-sm transition hover:bg-orange-100/60">
-                    <svg class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M3 7V5a2 2 0 012-2h2m10 0h2a2 2 0 012 2v2m0 10v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2M7 12h10"/>
-                    </svg>
-                    <span id="label-toggle-scanner-pesanan">Scan QR</span>
-                </button>
-
-                <form id="form-validasi-pesanan" method="POST" action="{{ route('mitra.aksi') }}" class="flex w-full flex-col gap-2 sm:flex-row lg:w-auto">
-                    @csrf
-                    <input type="hidden" name="aksi" value="validasi-tiket">
-                    <label for="kode-pesanan" class="sr-only">Kode tiket</label>
-                    <input id="kode-pesanan" name="kode" type="text" required maxlength="40" autocomplete="off" inputmode="text"
-                           placeholder="Contoh: BKS-261230-3-A9F2K1"
-                           value="{{ old('aksi') === 'validasi-tiket' ? old('kode') : '' }}" class="{{ $inputTiket }} sm:w-56">
-                    <button type="submit" id="btn-submit-pesanan"
-                            class="min-h-12 shrink-0 rounded-2xl bg-orange-600 px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700">
-                        Validasi
-                    </button>
-                </form>
-            </div>
-        </div>
-
-        <p id="kode-deteksi-info" class="mt-3 hidden rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800"></p>
-
-        <div id="scanner-wrapper-pesanan" class="mx-auto mt-5 hidden w-full max-w-xl overflow-hidden rounded-2xl border border-orange-200 bg-stone-900 p-2 shadow-sm">
-            <div id="qr-reader-pesanan" class="w-full overflow-hidden rounded-xl"></div>
-        </div>
-
-        <p id="scanner-error-pesanan" class="mx-auto mt-3 hidden max-w-xl rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-700"></p>
-    </section>
-
-    {{-- ====== TAB STATUS ====== --}}
-    <div class="mt-6 flex flex-wrap gap-2" role="tablist">
-        @foreach ($tabs as $key => $label)
-            <a href="{{ route('mitra.pesanan.index', ['tab' => $key]) }}"
-               @if ($tab === $key) aria-current="page" @endif
-               class="inline-flex min-h-10 items-center gap-2 rounded-2xl border px-4 py-2 text-sm font-medium shadow-sm transition
-                      {{ $tab === $key ? 'border-orange-600 bg-orange-600 text-white' : 'border-stone-200 bg-white text-stone-600 hover:border-orange-300 hover:text-orange-600' }}">
-                {{ $label }}
-                <span class="rounded-full px-2 text-xs font-bold {{ $tab === $key ? 'bg-white/25 text-white' : 'bg-stone-100 text-stone-600' }}">{{ $hitung[$key] }}</span>
+            <a href="{{ route('tiket.index') }}"
+               class="rounded-full border border-stone-200 bg-white px-4 py-2 text-sm font-medium text-stone-700 hover:border-orange-300 hover:text-orange-600">
+                Lihat Tiket Saya
             </a>
-        @endforeach
-    </div>
+        </div>
 
-    {{-- ====== FILTER HARI, TANGGAL & BULAN (KHUSUS TAB SELESAI) ====== --}}
-    @if ($isSelesai)
-        <form method="GET" action="{{ route('mitra.pesanan.index') }}"
-              class="mt-4 flex flex-wrap items-end gap-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
-            <input type="hidden" name="tab" value="selesai">
-
-            <div class="min-w-[155px]">
-                <label for="filter-periode" class="mb-1 block text-xs font-semibold text-stone-600">Hari / Periode</label>
-                <select id="filter-periode" name="periode"
-                        class="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm font-medium text-stone-800 focus:border-orange-500 focus:bg-white focus:outline-none">
-                    <option value="semua" @selected($periodeAktif === 'semua')>Semua Hari</option>
-                    <option value="hari_ini" @selected($periodeAktif === 'hari_ini')>Hari Ini</option>
-                    <option value="kemarin" @selected($periodeAktif === 'kemarin')>Kemarin</option>
-                    <option value="7_hari" @selected($periodeAktif === '7_hari')>7 Hari Terakhir</option>
-                </select>
-            </div>
-
-            <div class="min-w-[165px]">
-                <label for="filter-tanggal" class="mb-1 block text-xs font-semibold text-stone-600">Tanggal</label>
-                <input id="filter-tanggal" name="tanggal" type="date" value="{{ $tglAktif }}"
-                       class="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-stone-800 focus:border-orange-500 focus:bg-white focus:outline-none">
-            </div>
-
-            <div class="min-w-[165px]">
-                <label for="filter-bulan" class="mb-1 block text-xs font-semibold text-stone-600">Bulan</label>
-                <input id="filter-bulan" name="bulan" type="month" value="{{ $blnAktif }}"
-                       class="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-stone-800 focus:border-orange-500 focus:bg-white focus:outline-none">
-            </div>
-
-            <div class="flex items-center gap-2">
-                <button type="submit"
-                        class="rounded-xl bg-orange-600 px-4 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700">
-                    Terapkan Filter
-                </button>
-                <a href="{{ route('mitra.pesanan.index', ['tab' => 'selesai']) }}"
-                   class="rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm font-medium text-stone-600 transition hover:bg-stone-50">
-                    Reset
-                </a>
-            </div>
-        </form>
-    @endif
-
-    {{-- ====== TABEL PESANAN ====== --}}
-    <div class="mt-4 overflow-x-auto rounded-3xl border border-stone-200 bg-white shadow-sm">
-        <table class="w-full min-w-[960px] text-left text-sm">
-            <thead class="bg-stone-50 text-xs uppercase tracking-wide text-stone-500">
-                <tr>
-                    <th class="px-5 py-3 font-medium">Tiket</th>
-                    <th class="px-5 py-3 font-medium">Pembeli</th>
-                    <th class="px-5 py-3 font-medium">Item Paket</th>
-                    <th class="px-5 py-3 font-medium">Total</th>
-                    <th class="px-5 py-3 font-medium">Pembayaran</th>
-                    <th class="px-5 py-3 font-medium">Batas Ambil</th>
-                    @if ($isSelesai)
-                        <th class="px-5 py-3 font-medium">Waktu Diambil</th>
-                    @endif
-                    <th class="px-5 py-3 font-medium">Status</th>
-                    <th class="px-5 py-3 text-right font-medium">Aksi</th>
-                </tr>
-            </thead>
-            <tbody>
-                @forelse ($daftar as $o)
-                    <tr class="border-t border-stone-100 align-middle" data-kode="{{ strtoupper($o->kode) }}">
-                        <td class="px-5 py-3.5">
-                            <span class="rounded-xl border border-dashed border-stone-300 bg-[#FAF8F5] px-2.5 py-1 font-mono text-xs font-bold tracking-wider text-stone-800">{{ $o->kode }}</span>
-                            <p class="mt-1 text-xs text-stone-500">{{ $o->dibuat->diffForHumans() }}</p>
-                        </td>
-                        <td class="px-5 py-3.5 font-bold text-stone-900">{{ $o->pembeli }}</td>
-                        <td class="px-5 py-3.5 text-stone-700">{{ $o->item }}</td>
-                        <td class="px-5 py-3.5 font-bold text-stone-900">{{ $rp($o->total) }}</td>
-                        <td class="px-5 py-3.5">
-                            <div class="flex flex-col items-start gap-1">
-                                <x-badge :tone="$toneBayar[$o->bayar]">{{ ucfirst($o->bayar) }}</x-badge>
-                                <span class="text-xs text-stone-500">{{ $o->metode }}</span>
-                            </div>
-                        </td>
-                        <td class="px-5 py-3.5 text-stone-600">{{ $o->batas_ambil->format('H:i') }}</td>
-                        @if ($isSelesai)
-                            <td class="px-5 py-3.5">
-                                @if (!empty($o->jam_ambil) || !empty($o->tanggal_ambil_label))
-                                    <p class="font-semibold text-emerald-700">{{ $o->jam_ambil ? $o->jam_ambil.' WIB' : '—' }}</p>
-                                    @if (!empty($o->tanggal_ambil_label))
-                                        <p class="text-xs text-stone-500">{{ $o->tanggal_ambil_label }}</p>
-                                    @endif
+        <div class="grid gap-6 lg:grid-cols-3">
+            {{-- Ringkasan Pesanan & Tiket --}}
+            <div class="space-y-4 lg:col-span-2">
+                <section class="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6">
+                    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-4">
+                        <div>
+                            <p class="text-xs font-semibold uppercase tracking-wide text-stone-500">Status Pembayaran</p>
+                            <p class="mt-1 text-base font-bold text-stone-900">
+                                @if ($sudahLunas)
+                                    <span class="text-emerald-700">Lunas / Aktif</span>
+                                @elseif (in_array($statusOrder, ['kedaluwarsa', 'expire', 'expired'], true))
+                                    <span class="text-stone-600">Kedaluwarsa</span>
+                                @elseif (in_array($statusOrder, ['dibatalkan', 'cancel', 'canceled', 'deny', 'failure'], true))
+                                    <span class="text-red-700">Dibatalkan</span>
                                 @else
-                                    <span class="text-xs text-stone-400">—</span>
+                                    <span class="text-amber-700">Menunggu Pembayaran ({{ strtoupper($midtransStatus ?: 'pending') }})</span>
                                 @endif
-                            </td>
+                            </p>
+                        </div>
+                        <div class="text-right">
+                            <p class="text-xs text-stone-500">Metode</p>
+                            <p class="text-sm font-bold text-stone-800">{{ $order->payment_method ?? 'Midtrans' }}</p>
+                        </div>
+                    </div>
+
+                    <div class="mt-4 space-y-4">
+                        @forelse ($tickets as $tiket)
+                            <div class="rounded-2xl border border-stone-200/80 bg-[#FAF8F5] p-4">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                        <p class="text-sm font-bold text-stone-900">{{ $tiket['toko'] ?? 'Mitra Toko' }}</p>
+                                        @if (!empty($tiket['alamat']))
+                                            <p class="text-xs text-stone-500">{{ $tiket['alamat'] }}</p>
+                                        @endif
+                                    </div>
+                                    <span class="rounded-xl border border-dashed border-stone-300 bg-white px-2.5 py-1 font-mono text-xs font-bold text-stone-800">
+                                        {{ $tiket['kode'] ?? '-' }}
+                                    </span>
+                                </div>
+
+                                @if (!empty($tiket['items']) && is_array($tiket['items']))
+                                    <ul class="mt-3 divide-y divide-stone-200/60 text-sm">
+                                        @foreach ($tiket['items'] as $item)
+                                            <li class="flex items-center justify-between py-1.5">
+                                                <span class="text-stone-700">{{ $item['nama'] ?? 'Paket' }}</span>
+                                                <span class="font-semibold text-stone-900">x{{ (int) ($item['qty'] ?? 1) }}</span>
+                                            </li>
+                                        @endforeach
+                                    </ul>
+                                @endif
+                            </div>
+                        @empty
+                            <p class="text-sm text-stone-500">Detail tiket belum tersedia.</p>
+                        @endforelse
+                    </div>
+                </section>
+            </div>
+
+            {{-- Panel Rincian & Aksi Bayar --}}
+            <aside class="space-y-4">
+                <section class="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6">
+                    <h2 class="text-base font-bold text-stone-900">Rincian Biaya</h2>
+
+                    <dl class="mt-4 space-y-2.5 text-sm">
+                        <div class="flex justify-between text-stone-600">
+                            <dt>Subtotal</dt>
+                            <dd class="font-medium text-stone-900">{{ $rp($order->subtotal ?? 0) }}</dd>
+                        </div>
+                        @if ((int) ($order->discount_amount ?? 0) > 0)
+                            <div class="flex justify-between text-emerald-700">
+                                <dt>Diskon Voucher</dt>
+                                <dd class="font-semibold">-{{ $rp($order->discount_amount) }}</dd>
+                            </div>
                         @endif
-                        <td class="px-5 py-3.5"><x-badge :tone="$toneAmbil[$o->status_ambil]">{{ $labelAmbil[$o->status_ambil] }}</x-badge></td>
-                        <td class="px-5 py-3.5">
-                            <div class="flex justify-end">
-                                @if ($o->status_ambil === 'menunggu' && $o->bayar === 'settlement')
-                                    <x-mitra-btn aksi="validasi-tiket" :fields="['kode' => $o->kode]" tone="emerald">Validasi</x-mitra-btn>
-                                @elseif ($o->status_ambil === 'menunggu')
-                                    <span class="text-xs text-amber-600">Menunggu pembayaran</span>
-                                @else
-                                    <span class="text-xs text-stone-400">—</span>
-                                @endif
+                        <div class="flex justify-between border-t border-stone-100 pt-3 text-base font-bold text-stone-900">
+                            <dt>Total Bayar</dt>
+                            <dd class="text-orange-600">{{ $rp($order->total_amount ?? 0) }}</dd>
+                        </div>
+                    </dl>
+
+                    <div class="mt-5 space-y-2.5">
+                        @if (! $sudahLunas && !empty($order->snap_token) && !empty($snapClientKey))
+                            <button type="button" id="btn-bayar-snap"
+                                    class="w-full rounded-2xl bg-orange-600 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700">
+                                Bayar Sekarang (Midtrans)
+                            </button>
+                        @elseif (! $sudahLunas && empty($order->snap_token))
+                            <div class="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                                Snap token belum terbit saat checkout. Silakan cek status atau hubungi admin/mitra bila pembayaran sudah dilakukan.
                             </div>
-                        </td>
-                    </tr>
-                @empty
-                    <tr>
-                        <td colspan="{{ $colCount }}" class="px-6 py-14 text-center">
-                            <p class="font-medium text-stone-800">Belum ada pesanan pada tab ini</p>
-                            <p class="mt-1 text-xs text-stone-500">Daftar pesanan akan muncul di sini sesuai status pengambilan atau filter yang dipilih.</p>
-                        </td>
-                    </tr>
-                @endforelse
-            </tbody>
-        </table>
+                        @endif
+
+                        <form id="form-sinkron-pembayaran" method="POST" action="{{ route('pembayaran.sinkron', $order->order_id) }}">
+                            @csrf
+                            <input type="hidden" name="status_midtrans" id="sinkron-status-midtrans" value="">
+                            <input type="hidden" name="transaction_id" id="sinkron-transaction-id" value="">
+                            <button type="submit"
+                                    class="w-full rounded-2xl border border-stone-200 bg-white px-4 py-3 text-sm font-bold text-stone-700 transition hover:border-orange-300 hover:text-orange-600">
+                                {{ $sudahLunas ? 'Sinkronkan & Buka Tiket' : 'Cek / Sinkronkan Status' }}
+                            </button>
+                        </form>
+                    </div>
+                </section>
+            </aside>
+        </div>
     </div>
 
-    <style>
-        #qr-reader-pesanan video {
-            width: 100% !important;
-            max-height: 290px;
-            object-fit: cover;
-            border-radius: 0.75rem;
-        }
-    </style>
+    @if (! $sudahLunas && !empty($order->snap_token) && !empty($snapClientKey))
+        @push('scripts')
+            <script src="{{ $snapScriptUrl }}" data-client-key="{{ $snapClientKey }}"></script>
+            <script>
+                document.addEventListener('DOMContentLoaded', function () {
+                    const btn = document.getElementById('btn-bayar-snap');
+                    const form = document.getElementById('form-sinkron-pembayaran');
+                    const statusInput = document.getElementById('sinkron-status-midtrans');
+                    const txInput = document.getElementById('sinkron-transaction-id');
+                    const snapToken = @json($order->snap_token);
 
-    {{-- ====== SCRIPT QR CODE SCANNER (KAMERA & ALAT SCANNER EKSTERNAL) ====== --}}
-    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-    <script>
-        document.addEventListener('DOMContentLoaded', function () {
-            const btnToggle   = document.getElementById('btn-toggle-scanner-pesanan');
-            const labelToggle = document.getElementById('label-toggle-scanner-pesanan');
-            const wrapper     = document.getElementById('scanner-wrapper-pesanan');
-            const errorBox    = document.getElementById('scanner-error-pesanan');
-            const deteksiBox  = document.getElementById('kode-deteksi-info');
-            const inputKode   = document.getElementById('kode-pesanan');
-            const formTiket   = document.getElementById('form-validasi-pesanan');
-            const btnSubmit   = document.getElementById('btn-submit-pesanan');
+                    function kirimSinkron(result) {
+                        if (result && result.transaction_status) {
+                            statusInput.value = result.transaction_status;
+                        }
+                        if (result && result.transaction_id) {
+                            txInput.value = result.transaction_id;
+                        }
+                        form.submit();
+                    }
 
-            let html5QrCode = null;
-            let isScanning  = false;
-            let isSubmitted = false;
+                    function bukaSnap() {
+                        if (typeof window.snap === 'undefined') return;
+                        window.snap.pay(snapToken, {
+                            onSuccess: function (result) { kirimSinkron(result); },
+                            onPending: function (result) { kirimSinkron(result); },
+                            onError: function (result) { kirimSinkron(result); },
+                            onClose: function () {}
+                        });
+                    }
 
-            function ekstrakKodeTiket(rawText) {
-                const bersih = (rawText || '').trim().toUpperCase();
-                const match  = bersih.match(/BKS-[A-Z0-9-]+/);
-                return match ? match[0].replace(/-+$/, '') : bersih;
-            }
-
-            function sorotBarisKode(kode) {
-                document.querySelectorAll('tr[data-kode]').forEach((tr) => {
-                    tr.classList.remove('bg-emerald-50', 'ring-2', 'ring-emerald-400');
+                    if (btn) {
+                        btn.addEventListener('click', bukaSnap);
+                    }
+                    setTimeout(bukaSnap, 250);
                 });
-                if (!kode) return null;
-                const target = document.querySelector(`tr[data-kode="${CSS.escape(kode)}"]`);
-                if (target) {
-                    target.classList.add('bg-emerald-50', 'ring-2', 'ring-emerald-400');
-                    target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                }
-                return target;
-            }
-
-            function perbaruiDeteksiKode() {
-                const kode = ekstrakKodeTiket(inputKode.value);
-                if (!kode) {
-                    deteksiBox.classList.add('hidden');
-                    sorotBarisKode('');
-                    return;
-                }
-                const cocok = sorotBarisKode(kode);
-                deteksiBox.textContent = cocok
-                    ? `Kode ${kode} terdeteksi pada daftar pesanan menunggu diambil. Siap divalidasi.`
-                    : `Kode ${kode} terdeteksi. Klik Validasi untuk memeriksa & menandai pesanan sudah diambil.`;
-                deteksiBox.classList.remove('hidden');
-            }
-
-            function prosesHasilScan(decodedText) {
-                if (isSubmitted) return;
-                const kode = ekstrakKodeTiket(decodedText);
-                if (!kode) return;
-
-                isSubmitted = true;
-                inputKode.value = kode;
-                perbaruiDeteksiKode();
-                btnSubmit.disabled = true;
-                btnSubmit.textContent = 'Memvalidasi...';
-
-                hentikanKamera().finally(() => {
-                    formTiket.submit();
-                });
-            }
-
-            async function mulaiKamera() {
-                errorBox.classList.add('hidden');
-                wrapper.classList.remove('hidden');
-                labelToggle.textContent = 'Tutup Kamera';
-
-                if (typeof Html5Qrcode === 'undefined') {
-                    wrapper.classList.add('hidden');
-                    labelToggle.textContent = 'Scan QR';
-                    tampilkanError('Library pemindai gagal dimuat. Periksa koneksi internet atau ketik kode secara manual.');
-                    return;
-                }
-
-                try {
-                    html5QrCode = new Html5Qrcode('qr-reader-pesanan');
-                    await html5QrCode.start(
-                        { facingMode: 'environment' },
-                        { fps: 10, qrbox: { width: 240, height: 240 } },
-                        (decodedText) => prosesHasilScan(decodedText),
-                        () => {}
-                    );
-                    isScanning = true;
-                } catch (err) {
-                    wrapper.classList.add('hidden');
-                    labelToggle.textContent = 'Scan QR';
-                    tampilkanError('Kamera tidak dapat diakses atau izin ditolak. Silakan gunakan alat scan atau ketik kode secara manual.');
-                }
-            }
-
-            async function hentikanKamera() {
-                if (html5QrCode && isScanning) {
-                    try {
-                        await html5QrCode.stop();
-                        html5QrCode.clear();
-                    } catch (e) {}
-                }
-                isScanning = false;
-                wrapper.classList.add('hidden');
-                labelToggle.textContent = 'Scan QR';
-            }
-
-            function tampilkanError(pesan) {
-                errorBox.textContent = pesan;
-                errorBox.classList.remove('hidden');
-            }
-
-            btnToggle.addEventListener('click', function () {
-                if (isScanning) {
-                    hentikanKamera();
-                } else {
-                    mulaiKamera();
-                }
-            });
-
-            inputKode.addEventListener('input', perbaruiDeteksiKode);
-            inputKode.addEventListener('change', function () {
-                inputKode.value = ekstrakKodeTiket(inputKode.value);
-                perbaruiDeteksiKode();
-            });
-
-            if (inputKode.value.trim() !== '') {
-                perbaruiDeteksiKode();
-            }
-        });
-    </script>
+            </script>
+        @endpush
+    @endif
 @endsection
