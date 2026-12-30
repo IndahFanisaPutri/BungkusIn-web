@@ -8,15 +8,6 @@ use RuntimeException;
 
 class MidtransService
 {
-    private const PAYMENT_MAP = [
-        'qris'       => ['qris'],
-        'gopay'      => ['gopay'],
-        'dana'       => ['dana', 'shopeepay'],
-        'va-bca'     => ['bca_va'],
-        'va-bri'     => ['bri_va'],
-        'va-mandiri' => ['echannel'],
-    ];
-
     public function buatSnapToken(Order $order, array $itemDetails = [], ?string $metodeDipilih = null): string
     {
         $serverKey = trim((string) config('midtrans.server_key'));
@@ -55,11 +46,6 @@ class MidtransService
             }
         }
 
-        $metodeKey = $metodeDipilih ? strtolower(trim($metodeDipilih)) : null;
-        if ($metodeKey && isset(self::PAYMENT_MAP[$metodeKey])) {
-            $payload['enabled_payments'] = self::PAYMENT_MAP[$metodeKey];
-        }
-
         $response = Http::withBasicAuth($serverKey, '')
             ->acceptJson()
             ->timeout(20)
@@ -67,21 +53,6 @@ class MidtransService
 
         if ($response->failed() || empty($response->json('token'))) {
             $pesan = $response->json('error_messages.0') ?? $response->body();
-
-            if (isset($payload['enabled_payments'])) {
-                unset($payload['enabled_payments']);
-
-                $retry = Http::withBasicAuth($serverKey, '')
-                    ->acceptJson()
-                    ->timeout(20)
-                    ->post($snapUrl, $payload);
-
-                if ($retry->successful() && ! empty($retry->json('token'))) {
-                    return (string) $retry->json('token');
-                }
-
-                $pesan = $retry->json('error_messages.0') ?? $retry->body() ?: $pesan;
-            }
 
             throw new RuntimeException('Gagal membuat transaksi Midtrans Snap: '.$pesan);
         }
